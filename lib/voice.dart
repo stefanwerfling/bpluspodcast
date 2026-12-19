@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:ffi' as ffi;
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:battery_plus/battery_plus.dart';
 import 'package:crypto/crypto.dart';
@@ -264,9 +265,14 @@ class VoiceService extends ChangeNotifier {
     await tmp.rename(f.path);
   }
 
+  /// Whether a transcription of [e] was started and can be resumed.
+  bool hasPartialTranscript(Episode e) => _partialFile(e).existsSync();
+
   Future<void> deleteVoice(Episode e) async {
     for (final f in [
       lib.transcriptFile(e, 'fa'),
+      _wavFile(e),
+      _partialFile(e),
       for (final l in ['de', 'en']) ...[
         lib.transcriptFile(e, l),
         lib.voiceAudioFile(e, l),
@@ -561,6 +567,15 @@ class VoiceService extends ChangeNotifier {
     }
   }
 
+  /// Length of one transcription chunk. After each chunk the result is
+  /// stored, so an interrupted job (app killed, phone restarted, cancelled)
+  /// resumes where it stopped and loses at most one chunk.
+  static const chunkMs = 10 * 60 * 1000;
+
+  File _wavFile(Episode e) => File('${lib.transcriptDir.path}/${e.baseId}.wav');
+  File _partialFile(Episode e) =>
+      File('${lib.transcriptDir.path}/${e.baseId}_fa.partial.json');
+
   Future<List<TranscriptParagraph>> _transcribe(Episode e, VoiceJob j) async {
     final model = selectedModel;
     if (!isModelReady(model)) throw Exception('Speech model missing');
@@ -572,50 +587,129 @@ class VoiceService extends ChangeNotifier {
         : math.max(2, math.min(6, cpus - 2));
     final gpu = gpuSupported && lib.useGpu;
     await _configureNative(gpu);
+
+    // 16 kHz mono WAV, converted once and kept until the transcript is done.
+    final wav = _wavFile(e);
+    var info = await readWavInfo(wav);
+    if (info == null) {
+      final tmp = File('${wav.path}.tmp');
+      if (await tmp.exists()) await tmp.delete();
+      final out = await WhisperAudioConvert(
+        audioInput: lib.audioFile(e),
+        audioOutput: tmp,
+      ).convert();
+      if (out == null) throw Exception('Audio conversion failed');
+      await tmp.rename(wav.path);
+      info = await readWavInfo(wav);
+      if (info == null) throw Exception('Unexpected WAV format');
+    }
+    final totalMs = info.durationMs;
+
+    // Resume state: segments of all finished chunks + where to continue.
+    final partial = _partialFile(e);
+    final segments = <({int startMs, int endMs, String text})>[];
+    var doneMs = 0;
+    if (await partial.exists()) {
+      try {
+        final m = jsonDecode(await partial.readAsString()) as Map;
+        doneMs = m['doneMs'] as int;
+        for (final s in m['segments'] as List) {
+          final x = s as Map;
+          segments.add((
+            startMs: x['s'] as int,
+            endMs: x['e'] as int,
+            text: x['t'] as String,
+          ));
+        }
+        debugPrint('whisper resuming at ${doneMs ~/ 1000}s');
+      } catch (_) {
+        doneMs = 0;
+        segments.clear();
+      }
+    }
+
     // Marker: if the native GPU path crashes the process, the next start
     // falls back to the CPU instead of crashing in the queue again.
     final marker = File('${lib.root.path}/gpu_attempt');
-    if (gpu) await marker.writeAsString('${DateTime.now()}');
+    final chunkWav = File('${lib.transcriptDir.path}/${e.baseId}.chunk.wav');
     final sw = Stopwatch()..start();
-    var firstProgress = true;
-    var lastPct = -1;
-    final res = await const Whisper(model: WhisperModel.large).transcribe(
-      transcribeRequest: TranscribeRequest(
-        audio: lib.audioFile(e).path,
-        language: 'fa',
-        threads: threads,
-        // Timestamp mode: the model card reports far fewer hallucinations on
-        // silence and proper sentence segments with it.
-        isNoTimestamps: false,
-      ),
-      modelPath: modelFile(model).path,
-      onProgress: (pct) {
-        if (firstProgress && gpu) {
-          firstProgress = false;
-          marker.delete().ignore();
+    const whisper = Whisper(model: WhisperModel.large);
+    try {
+      while (doneMs < totalMs - 1000) {
+        _check(j);
+        final startMs = doneMs;
+        final endMs = math.min(startMs + chunkMs, totalMs);
+        await writeWavSlice(wav, info, startMs, endMs, chunkWav);
+        if (gpu) await marker.writeAsString('${DateTime.now()}');
+        var lastPct = -1;
+        final res = await whisper.transcribe(
+          transcribeRequest: TranscribeRequest(
+            audio: chunkWav.path,
+            language: 'fa',
+            threads: threads,
+            // Timestamp mode: the model card reports far fewer
+            // hallucinations on silence and proper sentence segments.
+            isNoTimestamps: false,
+            keepModelLoaded: true,
+          ),
+          modelPath: modelFile(model).path,
+          onProgress: (pct) {
+            if (pct != lastPct) {
+              lastPct = pct;
+              debugPrint(
+                'whisper ${gpu ? 'GPU' : 'CPU'} chunk ${startMs ~/ 60000}min '
+                '$pct% after ${sw.elapsed}',
+              );
+            }
+            _progress(j, (startMs + (endMs - startMs) * pct / 100) / totalMs);
+          },
+        );
+        if (await marker.exists()) await marker.delete();
+
+        final chunk = [
+          for (final s in res.segments ?? const <WhisperTranscribeSegment>[])
+            (
+              startMs: startMs + s.fromTs.inMilliseconds,
+              endMs: startMs + s.toTs.inMilliseconds,
+              text: s.text,
+            ),
+        ];
+        var next = endMs;
+        if (endMs < totalMs && chunk.length > 1) {
+          // The last segment may be cut off at the chunk end: drop it and
+          // start the next chunk exactly there, so no word is lost.
+          final cut = chunk.removeLast();
+          if (cut.startMs > startMs + 60 * 1000) next = cut.startMs;
         }
-        if (pct != lastPct) {
-          lastPct = pct;
-          debugPrint(
-            'whisper ${gpu ? 'GPU' : 'CPU'} $pct% after ${sw.elapsed}',
-          );
-        }
-        _progress(j, pct / 100);
-      },
-    );
-    if (await marker.exists()) await marker.delete();
-    debugPrint(
-      'whisper ${gpu ? 'GPU' : 'CPU'} done in ${sw.elapsed} '
-      '(${model.id}, $threads threads)',
-    );
-    return segmentsToParagraphs([
-      for (final s in res.segments ?? const <WhisperTranscribeSegment>[])
-        (
-          startMs: s.fromTs.inMilliseconds,
-          endMs: s.toTs.inMilliseconds,
-          text: s.text,
-        ),
-    ]);
+        segments.addAll(chunk);
+        doneMs = next;
+        await partial.writeAsString(
+          jsonEncode({
+            'doneMs': doneMs,
+            'segments': [
+              for (final s in segments)
+                {'s': s.startMs, 'e': s.endMs, 't': s.text},
+            ],
+          }),
+          flush: true,
+        );
+        _progress(j, doneMs / totalMs);
+        debugPrint(
+          'whisper ${gpu ? 'GPU' : 'CPU'} saved ${doneMs ~/ 1000}s of '
+          '${totalMs ~/ 1000}s after ${sw.elapsed} ($threads threads)',
+        );
+      }
+    } finally {
+      if (await chunkWav.exists()) await chunkWav.delete();
+      await whisper.releaseModel();
+    }
+
+    debugPrint('whisper ${gpu ? 'GPU' : 'CPU'} done in ${sw.elapsed}');
+    final paragraphs = segmentsToParagraphs(segments);
+    // The final transcript is saved by the caller; clean up resume state.
+    if (await partial.exists()) await partial.delete();
+    if (await wav.exists()) await wav.delete();
+    return paragraphs;
   }
 
   /// Passes backend settings to the native whisper library (environment
@@ -853,3 +947,107 @@ void _setEnv(String key, String value) {
     malloc.free(v);
   }
 }
+
+/// Layout of a PCM WAV file (only what slicing needs).
+class WavInfo {
+  WavInfo(
+    this.dataOffset,
+    this.dataLength,
+    this.sampleRate,
+    this.blockAlign,
+    this.fmt,
+  );
+  final int dataOffset;
+  final int dataLength;
+  final int sampleRate;
+  final int blockAlign;
+
+  /// Raw "fmt " chunk body, copied into slices unchanged.
+  final Uint8List fmt;
+
+  int get durationMs => dataLength * 1000 ~/ (sampleRate * blockAlign);
+}
+
+/// Reads the fmt/data layout of a 16 kHz PCM WAV; null if it is not one.
+Future<WavInfo?> readWavInfo(File f) async {
+  if (!await f.exists()) return null;
+  final raf = await f.open();
+  try {
+    final len = await raf.length();
+    final riff = await raf.read(12);
+    if (riff.length < 12 ||
+        String.fromCharCodes(riff.sublist(0, 4)) != 'RIFF' ||
+        String.fromCharCodes(riff.sublist(8, 12)) != 'WAVE') {
+      return null;
+    }
+    Uint8List? fmt;
+    var pos = 12;
+    while (pos + 8 <= len) {
+      await raf.setPosition(pos);
+      final h = await raf.read(8);
+      final id = String.fromCharCodes(h.sublist(0, 4));
+      final size = ByteData.sublistView(h).getUint32(4, Endian.little);
+      if (id == 'fmt ') {
+        fmt = await raf.read(size);
+      } else if (id == 'data' && fmt != null) {
+        final b = ByteData.sublistView(fmt);
+        final rate = b.getUint32(4, Endian.little);
+        final align = b.getUint16(12, Endian.little);
+        if (rate != 16000 || align == 0) return null;
+        // ffmpeg may write a placeholder size when streaming; trust the file.
+        final dataLen = math.min(size, len - pos - 8);
+        return WavInfo(pos + 8, dataLen - dataLen % align, rate, align, fmt);
+      }
+      pos += 8 + size + (size & 1);
+    }
+    return null;
+  } finally {
+    await raf.close();
+  }
+}
+
+/// Writes [startMs, endMs) of [src] as a standalone WAV file to [out].
+Future<void> writeWavSlice(
+  File src,
+  WavInfo info,
+  int startMs,
+  int endMs,
+  File out,
+) async {
+  int byteAt(int ms) {
+    final b = ms * info.sampleRate ~/ 1000 * info.blockAlign;
+    return b.clamp(0, info.dataLength);
+  }
+
+  final from = byteAt(startMs);
+  final to = byteAt(endMs);
+  final dataLen = to - from;
+  final header = BytesBuilder()
+    ..add('RIFF'.codeUnits)
+    ..add(_u32(4 + 8 + info.fmt.length + 8 + dataLen))
+    ..add('WAVE'.codeUnits)
+    ..add('fmt '.codeUnits)
+    ..add(_u32(info.fmt.length))
+    ..add(info.fmt)
+    ..add('data'.codeUnits)
+    ..add(_u32(dataLen));
+  final raf = await src.open();
+  final sink = out.openWrite();
+  try {
+    sink.add(header.takeBytes());
+    await raf.setPosition(info.dataOffset + from);
+    var left = dataLen;
+    while (left > 0) {
+      final chunk = await raf.read(math.min(left, 1 << 20));
+      if (chunk.isEmpty) break;
+      sink.add(chunk);
+      left -= chunk.length;
+    }
+  } finally {
+    await sink.close();
+    await raf.close();
+  }
+}
+
+Uint8List _u32(int v) =>
+    (ByteData(4)..setUint32(0, v, Endian.little)).buffer.asUint8List();

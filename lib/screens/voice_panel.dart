@@ -45,7 +45,8 @@ class VoicePanel extends StatelessWidget {
                   style: textTheme.titleSmall,
                 ),
               ),
-              if ((hasOriginal || hasVoice) && !running)
+              if ((hasOriginal || hasVoice || voice.hasPartialTranscript(e)) &&
+                  !running)
                 PopupMenuButton<String>(
                   onSelected: (v) {
                     if (v == 'delete') voice.deleteVoice(e);
@@ -155,7 +156,8 @@ class VoicePanel extends StatelessWidget {
             ),
           ]);
         } else {
-          final partlyDone = hasOriginal || hasTranslation;
+          final partlyDone =
+              hasOriginal || hasTranslation || voice.hasPartialTranscript(e);
           children.addAll([
             Text(l.t('voiceCreateDesc'), style: textTheme.bodySmall),
             if (!voiceSupported)
