@@ -18,3 +18,5 @@ trimmed to Android and Linux, with these changes:
   `get_alloc_size`) lazily initialize the backend context; whisper.cpp
   queries them while loading the model, before a backend exists, which
   crashed with a null-pointer dereference on Adreno.
+- **arm64 CPU flags:** `-march=armv8.2-a+dotprod+fp16+i8mm` (Snapdragon 8
+  Gen 1 and newer); the upstream baseline armv8-a build is much slower.

@@ -564,7 +564,12 @@ class VoiceService extends ChangeNotifier {
   Future<List<TranscriptParagraph>> _transcribe(Episode e, VoiceJob j) async {
     final model = selectedModel;
     if (!isModelReady(model)) throw Exception('Speech model missing');
-    final threads = math.max(2, math.min(6, Platform.numberOfProcessors - 2));
+    // Big cores only: phones have 2-4 efficiency cores (S23: 3 of 8), and
+    // ggml's threads all wait for the slowest one.
+    final cpus = Platform.numberOfProcessors;
+    final threads = Platform.isAndroid
+        ? (cpus >= 8 ? 5 : math.max(2, cpus - 2))
+        : math.max(2, math.min(6, cpus - 2));
     final gpu = gpuSupported && lib.useGpu;
     await _configureNative(gpu);
     // Marker: if the native GPU path crashes the process, the next start
@@ -573,6 +578,7 @@ class VoiceService extends ChangeNotifier {
     if (gpu) await marker.writeAsString('${DateTime.now()}');
     final sw = Stopwatch()..start();
     var firstProgress = true;
+    var lastPct = -1;
     final res = await const Whisper(model: WhisperModel.large).transcribe(
       transcribeRequest: TranscribeRequest(
         audio: lib.audioFile(e).path,
@@ -588,7 +594,8 @@ class VoiceService extends ChangeNotifier {
           firstProgress = false;
           marker.delete().ignore();
         }
-        if (pct % 5 == 0) {
+        if (pct != lastPct) {
+          lastPct = pct;
           debugPrint(
             'whisper ${gpu ? 'GPU' : 'CPU'} $pct% after ${sw.elapsed}',
           );

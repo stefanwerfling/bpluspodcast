@@ -52,6 +52,13 @@ target_compile_definitions(whisper PRIVATE
 # No -march override: the previous armv8.2-a+fp16 flags SIGILLed on
 # armv8.0 devices (issue #15). Baseline armv8-a runs everywhere.
 target_compile_options(whisper PRIVATE -O3 -ffunction-sections -fdata-sections)
+# whisper_ggml patch: arm64 uses dot-product, FP16 and int8-matmul
+# instructions (ARMv8.2+dotprod, i8mm: Snapdragon 8 Gen 1 / 2022 and newer).
+# ggml's quantized matmuls are several times faster with them; the
+# baseline armv8-a build above leaves them unused.
+if(ANDROID_ABI STREQUAL "arm64-v8a")
+    target_compile_options(whisper PRIVATE -march=armv8.2-a+dotprod+fp16+i8mm)
+endif()
 
 # --- OpenCL GPU backend (arm64 only, tuned for Qualcomm Adreno) -------------
 # whisper.cpp v1.9.5 ggml-opencl sources, kernels embedded as C strings.

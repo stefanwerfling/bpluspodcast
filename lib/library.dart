@@ -54,7 +54,7 @@ class Library extends ChangeNotifier {
   bool voiceOnlyCharging = true;
 
   /// Run whisper on the GPU (OpenCL) where available.
-  bool useGpu = true;
+  bool useGpu = false;
 
   /// Android TTS voice name for German read-aloud ('' = engine default).
   String ttsVoice = '';
@@ -166,7 +166,7 @@ class Library extends ChangeNotifier {
         speechModelId = j['speechModelId'] as String? ?? speechModelId;
         voiceOnlyCharging =
             j['voiceOnlyCharging'] as bool? ?? voiceOnlyCharging;
-        useGpu = j['useGpu'] as bool? ?? useGpu;
+        useGpu = j['useGpuOpenCl'] as bool? ?? useGpu;
         ttsVoice = j['ttsVoice'] as String? ?? ttsVoice;
         ttsRate = (j['ttsRate'] as num?)?.toDouble() ?? ttsRate;
       }
@@ -213,7 +213,7 @@ class Library extends ChangeNotifier {
         'transcriptionEnabled': transcriptionEnabled,
         'speechModelId': speechModelId,
         'voiceOnlyCharging': voiceOnlyCharging,
-        'useGpu': useGpu,
+        'useGpuOpenCl': useGpu,
         'ttsVoice': ttsVoice,
         'ttsRate': ttsRate,
       }),
