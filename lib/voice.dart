@@ -592,7 +592,8 @@ class VoiceService extends ChangeNotifier {
     final wav = _wavFile(e);
     var info = await readWavInfo(wav);
     if (info == null) {
-      final tmp = File('${wav.path}.tmp');
+      // ffmpeg picks the output format from the extension: keep ".wav".
+      final tmp = File('${lib.transcriptDir.path}/${e.baseId}.tmp.wav');
       if (await tmp.exists()) await tmp.delete();
       final out = await WhisperAudioConvert(
         audioInput: lib.audioFile(e),
