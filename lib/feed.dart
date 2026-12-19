@@ -12,15 +12,24 @@ const acastShowId = '65417dfc6143f1001280fb90';
 const acastFeedUrl = 'https://feeds.acast.com/public/shows/$acastShowId';
 const wpBase = 'https://bpluspodcast.com/wp-json/wp/v2';
 const wpPodcastCategoryFallback = 1918;
+const wpBlogCategoryFallback = 1;
 
-/// A website post (podcast category only).
+/// A website post (podcast episode page or blog article).
 class WpPost {
-  WpPost(this.id, this.date, this.title, this.link, this.contentHtml);
+  WpPost(
+    this.id,
+    this.date,
+    this.title,
+    this.link,
+    this.contentHtml, {
+    this.featuredMedia = 0,
+  });
   final int id;
   final DateTime date;
   final String title;
   final String link;
   final String contentHtml;
+  final int featuredMedia;
 }
 
 /// Fetches a URL with timeout and retries – the website is often slow.
@@ -141,37 +150,47 @@ String cleanArticleHtml(String html) {
 
 String htmlToText(String html) => html_parser.parseFragment(html).text ?? '';
 
-Future<int> _podcastCategoryId(http.Client client) async {
+Future<int> _categoryId(http.Client client, String slug, int fallback) async {
   try {
     final r = await fetchWithRetry(
       client,
-      Uri.parse('$wpBase/categories?slug=podcast&_fields=id'),
+      Uri.parse('$wpBase/categories?slug=$slug&_fields=id'),
       retries: 2,
     );
     final list = jsonDecode(r.body) as List;
     if (list.isNotEmpty) return (list.first as Map)['id'] as int;
   } catch (_) {}
-  return wpPodcastCategoryFallback;
+  return fallback;
 }
 
-/// Loads all episode posts via the WordPress REST API
-/// (much faster than the HTML pages).
-Future<List<WpPost>> fetchWpPodcastPosts(http.Client client) async {
-  final cat = await _podcastCategoryId(client);
+/// Loads all posts of a category via the WordPress REST API (much faster
+/// than the HTML pages). With [modifiedAfter] only changed posts are loaded.
+Future<List<WpPost>> fetchWpPosts(
+  http.Client client, {
+  required String categorySlug,
+  required int categoryFallback,
+  DateTime? modifiedAfter,
+  void Function(int page, int totalPages)? onPage,
+}) async {
+  final cat = await _categoryId(client, categorySlug, categoryFallback);
+  final since = modifiedAfter == null
+      ? ''
+      : '&modified_after=${Uri.encodeQueryComponent(modifiedAfter.toUtc().toIso8601String())}';
   final out = <WpPost>[];
   var page = 1;
   var totalPages = 1;
   do {
+    onPage?.call(page, totalPages);
     final r = await fetchWithRetry(
       client,
       Uri.parse(
-        '$wpBase/posts?categories=$cat&per_page=100&page=$page'
-        '&_fields=id,date_gmt,title,link,content',
+        '$wpBase/posts?categories=$cat&per_page=100&page=$page$since'
+        '&_fields=id,date_gmt,title,link,content,featured_media',
       ),
-      timeout: const Duration(seconds: 120),
+      timeout: const Duration(seconds: 180),
     );
     totalPages = int.tryParse(r.headers['x-wp-totalpages'] ?? '') ?? 1;
-    for (final p in jsonDecode(r.body) as List) {
+    for (final p in jsonDecode(utf8.decode(r.bodyBytes)) as List) {
       final m = p as Map<String, dynamic>;
       out.add(
         WpPost(
@@ -181,6 +200,7 @@ Future<List<WpPost>> fetchWpPodcastPosts(http.Client client) async {
           htmlToText((m['title'] as Map)['rendered'] as String? ?? '').trim(),
           m['link'] as String? ?? '',
           cleanArticleHtml((m['content'] as Map)['rendered'] as String? ?? ''),
+          featuredMedia: m['featured_media'] as int? ?? 0,
         ),
       );
     }
@@ -188,6 +208,56 @@ Future<List<WpPost>> fetchWpPodcastPosts(http.Client client) async {
   } while (page <= totalPages);
   return out;
 }
+
+/// Loads all episode pages (podcast category).
+Future<List<WpPost>> fetchWpPodcastPosts(http.Client client) => fetchWpPosts(
+  client,
+  categorySlug: 'podcast',
+  categoryFallback: wpPodcastCategoryFallback,
+);
+
+/// Resolves featured-media ids to a small image URL (300 px "medium").
+Future<Map<int, String>> fetchMediaUrls(
+  http.Client client,
+  Iterable<int> ids,
+) async {
+  final list = ids.where((i) => i > 0).toSet().toList();
+  final out = <int, String>{};
+  for (var i = 0; i < list.length; i += 100) {
+    final chunk = list.sublist(i, (i + 100).clamp(0, list.length));
+    final r = await fetchWithRetry(
+      client,
+      Uri.parse(
+        '$wpBase/media?include=${chunk.join(',')}&per_page=100'
+        '&_fields=id,source_url,media_details',
+      ),
+      timeout: const Duration(seconds: 90),
+    );
+    for (final m in jsonDecode(r.body) as List) {
+      final map = m as Map<String, dynamic>;
+      final sizes =
+          ((map['media_details'] as Map?)?['sizes'] as Map?) ?? const {};
+      final url =
+          (sizes['medium'] as Map?)?['source_url'] as String? ??
+          map['source_url'] as String? ??
+          '';
+      if (url.isNotEmpty) out[map['id'] as int] = url;
+    }
+  }
+  return out;
+}
+
+/// Converts a blog post into a text-only library entry.
+Episode blogEntry(WpPost p, String imageUrl) => Episode(
+  id: 'blog-${p.id}',
+  title: p.title,
+  published: p.date,
+  imageUrl: imageUrl,
+  articleHtml: p.contentHtml,
+  articleTitle: p.title,
+  webUrl: p.link,
+  wpId: p.id,
+);
 
 final _acastEmbed = RegExp(r'embed\.acast\.com/[^/"]+/([^?"/&\s]+)');
 

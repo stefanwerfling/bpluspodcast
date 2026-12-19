@@ -9,6 +9,7 @@ import 'models.dart';
 import 'player.dart';
 import 'screens/player_screen.dart';
 import 'translator.dart';
+import 'voice.dart';
 
 /// Makes the app-wide services available to the widget tree.
 class AppScope extends InheritedWidget {
@@ -18,6 +19,7 @@ class AppScope extends InheritedWidget {
     required this.downloader,
     required this.player,
     required this.translator,
+    required this.voice,
     required super.child,
   });
 
@@ -25,11 +27,12 @@ class AppScope extends InheritedWidget {
   final Downloader downloader;
   final PlayerController player;
   final ArticleTranslator translator;
+  final VoiceService voice;
 
   static AppScope of(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<AppScope>()!;
 
-  Listenable get all => Listenable.merge([lib, downloader, player]);
+  Listenable get all => Listenable.merge([lib, downloader, player, voice]);
 
   @override
   bool updateShouldNotify(AppScope oldWidget) => false;
@@ -305,4 +308,19 @@ class PlayPauseButton extends StatelessWidget {
       },
     );
   }
+}
+
+/// Localized description of a running German-version job.
+String voiceStageText(L10n l, VoiceJob j) {
+  final pct = (j.progress * 100).round();
+  return l.t(
+    switch (j.stage) {
+      VoiceStage.download => 'stageDownload',
+      VoiceStage.transcribe => 'stageTranscribe',
+      VoiceStage.translate => 'stageTranslate',
+      VoiceStage.speak => 'stageSpeak',
+      VoiceStage.encode => 'stageEncode',
+    },
+    {'pct': pct},
+  );
 }

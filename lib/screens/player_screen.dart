@@ -28,7 +28,7 @@ class PlayerScreen extends StatelessWidget {
                 icon: const Icon(Icons.article_outlined),
                 onPressed: () => Navigator.of(context).pushReplacement(
                   MaterialPageRoute<void>(
-                    builder: (_) => EpisodeScreen(episodeId: e.id),
+                    builder: (_) => EpisodeScreen(episodeId: e.baseId),
                   ),
                 ),
               ),

@@ -105,27 +105,11 @@ class ArticleTranslator {
 
     final source = htmlToBlocks(e.hasArticle ? e.articleHtml! : e.notesHtml);
     final title = TextBlock('h1', e.articleTitle ?? e.title);
-    final blocks = [title, ...source];
-
-    final useDevice =
-        lib.translationEngine == 'device' && deviceTranslationSupported;
-    List<TextBlock> result;
-    try {
-      result = useDevice
-          ? await _translateOnDevice(blocks, target, onProgress)
-          : await _translateOnline(blocks, target, onProgress);
-    } catch (err) {
-      // Online failed (offline?) -> fall back to the on-device model if possible.
-      if (!useDevice && deviceTranslationSupported) {
-        try {
-          result = await _translateOnDevice(blocks, target, onProgress);
-        } catch (err2) {
-          throw TranslationUnavailable(err2);
-        }
-      } else {
-        throw TranslationUnavailable(err);
-      }
-    }
+    final result = await translateBlocks(
+      [title, ...source],
+      target,
+      onProgress: onProgress,
+    );
 
     final f = lib.translationFile(e, target);
     await f.writeAsString(
@@ -133,6 +117,31 @@ class ArticleTranslator {
       flush: true,
     );
     return result;
+  }
+
+  /// Translates Persian [blocks] with the configured engine, falling back to
+  /// the on-device model when the online service is unreachable.
+  Future<List<TextBlock>> translateBlocks(
+    List<TextBlock> blocks,
+    String target, {
+    void Function(double)? onProgress,
+  }) async {
+    final useDevice =
+        lib.translationEngine == 'device' && deviceTranslationSupported;
+    try {
+      return useDevice
+          ? await _translateOnDevice(blocks, target, onProgress)
+          : await _translateOnline(blocks, target, onProgress);
+    } catch (err) {
+      if (!useDevice && deviceTranslationSupported) {
+        try {
+          return await _translateOnDevice(blocks, target, onProgress);
+        } catch (err2) {
+          throw TranslationUnavailable(err2);
+        }
+      }
+      throw TranslationUnavailable(err);
+    }
   }
 
   Future<List<TextBlock>> _translateOnline(

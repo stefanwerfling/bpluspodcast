@@ -11,6 +11,7 @@ import 'library.dart';
 import 'player.dart';
 import 'screens/home.dart';
 import 'translator.dart';
+import 'voice.dart';
 import 'widgets.dart';
 
 Future<void> main() async {
@@ -35,6 +36,9 @@ Future<void> main() async {
   final downloader = Downloader(lib);
   final player = PlayerController(lib);
   final translator = ArticleTranslator(lib);
+  final voice = VoiceService(lib, downloader, translator);
+  VoiceService.initForegroundTask();
+  await voice.init();
 
   runApp(
     AppScope(
@@ -42,6 +46,7 @@ Future<void> main() async {
       downloader: downloader,
       player: player,
       translator: translator,
+      voice: voice,
       child: const BPlusApp(),
     ),
   );
@@ -80,6 +85,14 @@ class BPlusApp extends StatelessWidget {
             GlobalWidgetsLocalizations.delegate,
             GlobalCupertinoLocalizations.delegate,
           ],
+          // Lets the background-job notification use the current language.
+          builder: (ctx, child) {
+            final l = L10n.of(ctx);
+            final voice = AppScope.of(context).voice;
+            voice.notificationText = (j) => voiceStageText(l, j);
+            voice.waitingText = () => l.t('waitingCharger');
+            return child!;
+          },
           home: const HomeScreen(),
         );
       },

@@ -186,3 +186,77 @@ class Downloader extends ChangeNotifier {
     if (await sizeFile.exists()) await sizeFile.delete();
   }
 }
+
+/// Thrown by [downloadResumable] when [isCancelled] returns true.
+class DownloadCancelled implements Exception {}
+
+/// Downloads a static file into [part], resuming an existing partial file via
+/// HTTP Range. Retries network errors with backoff. Intended for large,
+/// immutable files (e.g. speech models), not for ad-stitched podcast audio.
+Future<void> downloadResumable(
+  http.Client client,
+  Uri uri,
+  File part, {
+  required bool Function() isCancelled,
+  void Function(int received, int total)? onProgress,
+  int retries = 8,
+}) async {
+  Object? last;
+  for (var attempt = 0; attempt <= retries; attempt++) {
+    if (isCancelled()) throw DownloadCancelled();
+    try {
+      var offset = await part.exists() ? await part.length() : 0;
+      final req = http.Request('GET', uri)
+        ..headers['User-Agent'] = 'BPlusOffline/1.0';
+      if (offset > 0) req.headers['Range'] = 'bytes=$offset-';
+      final resp = await client.send(req).timeout(const Duration(seconds: 45));
+      int total;
+      if (resp.statusCode == 206) {
+        final m = RegExp(r'/(\d+)$')
+            .firstMatch(resp.headers['content-range'] ?? '');
+        total = int.tryParse(m?.group(1) ?? '') ?? -1;
+      } else if (resp.statusCode == 200) {
+        offset = 0;
+        total = resp.contentLength ?? -1;
+      } else if (resp.statusCode == 416) {
+        await resp.stream.drain<void>();
+        return; // already complete
+      } else {
+        await resp.stream.drain<void>();
+        throw HttpException('HTTP ${resp.statusCode}');
+      }
+      final sink = part.openWrite(
+        mode: offset > 0 ? FileMode.append : FileMode.write,
+      );
+      var received = offset;
+      var lastNotify = DateTime.now();
+      try {
+        await for (final chunk in resp.stream.timeout(
+          const Duration(seconds: 60),
+        )) {
+          if (isCancelled()) throw DownloadCancelled();
+          sink.add(chunk);
+          received += chunk.length;
+          final now = DateTime.now();
+          if (now.difference(lastNotify) > const Duration(milliseconds: 400)) {
+            lastNotify = now;
+            onProgress?.call(received, total);
+          }
+        }
+      } finally {
+        await sink.flush();
+        await sink.close();
+      }
+      if (total > 0 && received < total) {
+        throw HttpException('Incomplete ($received/$total)');
+      }
+      return;
+    } on DownloadCancelled {
+      rethrow;
+    } catch (err) {
+      last = err;
+      await Future<void>.delayed(Duration(seconds: 3 * (attempt + 1)));
+    }
+  }
+  throw last ?? Exception('Download failed');
+}

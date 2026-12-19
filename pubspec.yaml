@@ -46,6 +46,15 @@ dependencies:
   google_mlkit_translation: ^1.0.3
   flutter_localizations:
     sdk: flutter
+  # Vendored copy with an OpenCL (Adreno) GPU backend, see packages/.
+  whisper_ggml:
+    path: packages/whisper_ggml
+  flutter_tts: ^4.2.5
+  flutter_foreground_task: ^11.0.3
+  crypto: ^3.0.8
+  ffmpeg_kit_flutter_new_min: ^3.7.2
+  battery_plus: ^7.1.2
+  ffi: ^2.2.0
 
 dev_dependencies:
   flutter_test:
@@ -68,6 +77,9 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
+
+  assets:
+    - assets/icon/icon.png
 
   # To add assets to your application, add an assets section, like this:
   # assets:

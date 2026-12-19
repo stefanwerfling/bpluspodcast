@@ -20,7 +20,8 @@ class Episode {
     this.wpId,
   });
 
-  /// Acast GUID (or `wp-<id>` for text-only posts without audio).
+  /// Acast GUID, `wp-<id>` for text-only episode pages or `blog-<id>` for
+  /// blog articles.
   final String id;
   String title;
   DateTime published;
@@ -43,6 +44,11 @@ class Episode {
   int? wpId;
 
   bool get hasAudio => audioUrl.isNotEmpty;
+  bool get isBlog => id.startsWith('blog-');
+
+  /// Id of the underlying episode (strips the `#de` suffix of the German
+  /// audio version).
+  String get baseId => id.split('#').first;
   bool get hasArticle => articleHtml != null && articleHtml!.isNotEmpty;
 
   /// Smaller cover via Acast's image resizer (saves a lot of storage).

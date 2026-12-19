@@ -23,8 +23,14 @@ class Library extends ChangeNotifier {
   late Directory audioDir;
   late Directory coverDir;
   late Directory translationDir;
+  late Directory transcriptDir;
+  late Directory modelDir;
 
   List<Episode> episodes = [];
+
+  /// Blog articles (text only), newest first.
+  List<Episode> blog = [];
+  DateTime? _blogSyncedAt;
   final Set<String> downloaded = {};
 
   // Listening progress / settings
@@ -39,6 +45,20 @@ class Library extends ChangeNotifier {
   /// 'online' or 'device' (on-device ML Kit, Android/iOS only).
   String translationEngine = 'online';
   DateTime? lastSync;
+
+  /// Audio transcription (opt-in, needs a downloaded speech model).
+  bool transcriptionEnabled = false;
+  String speechModelId = 'givia-v6';
+
+  /// Process the German-version queue only while the phone is charging.
+  bool voiceOnlyCharging = true;
+
+  /// Run whisper on the GPU (OpenCL) where available.
+  bool useGpu = true;
+
+  /// Android TTS voice name for German read-aloud ('' = engine default).
+  String ttsVoice = '';
+  double ttsRate = 0.5;
 
   /// Cache of the HTML fallback matching: wpId -> acastId ('' = no match).
   final Map<int, String> _scrapedMap = {};
@@ -55,16 +75,28 @@ class Library extends ChangeNotifier {
 
   File get _libraryFile => File('${root.path}/library.json');
   File get _stateFile => File('${root.path}/state.json');
+  File get _blogFile => File('${root.path}/blog.json');
 
   File audioFile(Episode e) => File('${audioDir.path}/${e.id}.mp3');
-  File coverFile(Episode e) => File('${coverDir.path}/${e.id}.jpg');
+  File coverFile(Episode e) => File('${coverDir.path}/${e.baseId}.jpg');
   File translationFile(Episode e, String lang) =>
       File('${translationDir.path}/${e.id}_$lang.json');
+
+  /// Transcript of the episode audio in [lang] ('fa' = original).
+  File transcriptFile(Episode e, String lang) =>
+      File('${transcriptDir.path}/${e.baseId}_$lang.json');
+
+  /// Generated read-aloud audio of the translated transcript.
+  File voiceAudioFile(Episode e, String lang) =>
+      File('${audioDir.path}/${e.baseId}_$lang.m4a');
 
   bool isDownloaded(Episode e) => downloaded.contains(e.id);
 
   Episode? byId(String id) {
     for (final e in episodes) {
+      if (e.id == id) return e;
+    }
+    for (final e in blog) {
       if (e.id == id) return e;
     }
     return null;
@@ -76,7 +108,16 @@ class Library extends ChangeNotifier {
     audioDir = Directory('${root.path}/audio');
     coverDir = Directory('${root.path}/covers');
     translationDir = Directory('${root.path}/translations');
-    for (final d in [root, audioDir, coverDir, translationDir]) {
+    transcriptDir = Directory('${root.path}/transcripts');
+    modelDir = Directory('${root.path}/models');
+    for (final d in [
+      root,
+      audioDir,
+      coverDir,
+      translationDir,
+      transcriptDir,
+      modelDir,
+    ]) {
       await d.create(recursive: true);
     }
     try {
@@ -96,6 +137,18 @@ class Library extends ChangeNotifier {
       debugPrint('library.json corrupt: $e');
     }
     try {
+      if (await _blogFile.exists()) {
+        final j =
+            jsonDecode(await _blogFile.readAsString()) as Map<String, dynamic>;
+        blog = (j['posts'] as List)
+            .map((e) => Episode.fromJson(e as Map<String, dynamic>))
+            .toList();
+        _blogSyncedAt = DateTime.tryParse(j['syncedAt'] as String? ?? '');
+      }
+    } catch (e) {
+      debugPrint('blog.json corrupt: $e');
+    }
+    try {
       if (await _stateFile.exists()) {
         final j =
             jsonDecode(await _stateFile.readAsString()) as Map<String, dynamic>;
@@ -108,6 +161,14 @@ class Library extends ChangeNotifier {
         language = j['language'] as String? ?? language;
         translationEngine =
             j['translationEngine'] as String? ?? translationEngine;
+        transcriptionEnabled =
+            j['transcriptionEnabled'] as bool? ?? transcriptionEnabled;
+        speechModelId = j['speechModelId'] as String? ?? speechModelId;
+        voiceOnlyCharging =
+            j['voiceOnlyCharging'] as bool? ?? voiceOnlyCharging;
+        useGpu = j['useGpu'] as bool? ?? useGpu;
+        ttsVoice = j['ttsVoice'] as String? ?? ttsVoice;
+        ttsRate = (j['ttsRate'] as num?)?.toDouble() ?? ttsRate;
       }
     } catch (e) {
       debugPrint('state.json corrupt: $e');
@@ -149,6 +210,12 @@ class Library extends ChangeNotifier {
         'speed': speed,
         'language': language,
         'translationEngine': translationEngine,
+        'transcriptionEnabled': transcriptionEnabled,
+        'speechModelId': speechModelId,
+        'voiceOnlyCharging': voiceOnlyCharging,
+        'useGpu': useGpu,
+        'ttsVoice': ttsVoice,
+        'ttsRate': ttsRate,
       }),
     );
     if (immediate) {
@@ -194,6 +261,16 @@ class Library extends ChangeNotifier {
   void setLanguage(String v) => _setAndSave(() => language = v);
   void setTranslationEngine(String v) =>
       _setAndSave(() => translationEngine = v);
+  void setTranscriptionEnabled(bool v) =>
+      _setAndSave(() => transcriptionEnabled = v);
+  void setSpeechModel(String v) => _setAndSave(() => speechModelId = v);
+  void setUseGpu(bool v) => _setAndSave(() => useGpu = v);
+  void setVoiceOnlyCharging(bool v) => _setAndSave(() => voiceOnlyCharging = v);
+  void setTtsVoice(String v) => _setAndSave(() => ttsVoice = v);
+  void setTtsRate(double v) => _setAndSave(() => ttsRate = v);
+
+  /// Notifies listeners after an external change (e.g. a new transcript).
+  void touch() => notifyListeners();
 
   void markDownloaded(Episode e, bool value) {
     value ? downloaded.add(e.id) : downloaded.remove(e.id);
@@ -320,6 +397,10 @@ class Library extends ChangeNotifier {
         }
       }
       _applyPosts(posts, fresh);
+      await _saveLibrary();
+      notifyListeners();
+
+      await _syncBlog();
       lastSync = DateTime.now();
       await _saveLibrary();
     } catch (e) {
@@ -364,6 +445,44 @@ class Library extends ChangeNotifier {
     }
     episodes = [...episodes.where((e) => e.hasAudio), ...textOnly];
     _sort();
+  }
+
+  /// Loads blog articles; after the first full load only changed posts.
+  Future<void> _syncBlog() async {
+    final started = DateTime.now().toUtc();
+    final posts = await fetchWpPosts(
+      client,
+      categorySlug: 'blog',
+      categoryFallback: wpBlogCategoryFallback,
+      // Overlap a day so clock differences can't skip an edit.
+      modifiedAfter: blog.isEmpty
+          ? null
+          : _blogSyncedAt?.subtract(const Duration(days: 1)),
+      onPage: (page, total) =>
+          _status(SyncStatus('syncBlog', {'page': page, 'total': total})),
+    );
+    final images = await fetchMediaUrls(
+      client,
+      posts.map((p) => p.featuredMedia),
+    ).catchError((_) => <int, String>{});
+    final byId = {for (final b in blog) b.id: b};
+    for (final p in posts) {
+      byId['blog-${p.id}'] = blogEntry(
+        p,
+        images[p.featuredMedia] ?? byId['blog-${p.id}']?.imageUrl ?? '',
+      );
+    }
+    blog = byId.values.toList()
+      ..sort((a, b) => b.published.compareTo(a.published));
+    _blogSyncedAt = started;
+    await _writeAtomic(
+      _blogFile,
+      jsonEncode({
+        'syncedAt': _blogSyncedAt!.toIso8601String(),
+        'posts': blog.map((e) => e.toJson()).toList(),
+      }),
+    );
+    notifyListeners();
   }
 
   void _sort() => episodes.sort((a, b) => b.published.compareTo(a.published));

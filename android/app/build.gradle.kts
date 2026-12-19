@@ -5,6 +5,13 @@ plugins {
 }
 
 android {
+    // whisper_ggml links against a stub libOpenCL.so; the device's vendor
+    // driver must be used at runtime, so never ship the stub.
+    packaging {
+        jniLibs {
+            excludes += "**/libOpenCL.so"
+        }
+    }
     namespace = "com.bpluspodcast.bpluspodcast"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion

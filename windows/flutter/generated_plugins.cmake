@@ -3,6 +3,9 @@
 #
 
 list(APPEND FLUTTER_PLUGIN_LIST
+  battery_plus
+  ffmpeg_kit_flutter_new_min
+  flutter_tts
 )
 
 list(APPEND FLUTTER_FFI_PLUGIN_LIST

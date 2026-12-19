@@ -5,6 +5,7 @@ import '../l10n.dart';
 import '../models.dart';
 import '../translator.dart';
 import '../widgets.dart';
+import 'voice_panel.dart';
 
 class EpisodeScreen extends StatefulWidget {
   const EpisodeScreen({super.key, required this.episodeId});
@@ -211,6 +212,10 @@ class _EpisodeScreenState extends State<EpisodeScreen> {
                     padding: const EdgeInsets.only(top: 4),
                     child: Text(l.t('downloaded'), style: textTheme.bodySmall),
                   ),
+                if (e.hasAudio) ...[
+                  const SizedBox(height: 16),
+                  VoicePanel(episode: e, target: _target!),
+                ],
                 const SizedBox(height: 16),
                 if (hasText) _textToolbar(e, l),
                 const SizedBox(height: 8),
