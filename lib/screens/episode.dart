@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_widget_from_html_core/flutter_widget_from_html_core.dart';
 
+import '../categories.dart';
+import '../design.dart';
 import '../l10n.dart';
 import '../models.dart';
 import '../translator.dart';
@@ -91,8 +93,14 @@ class _EpisodeScreenState extends State<EpisodeScreen> {
         final isCurrent = scope.player.current?.id == e.id;
         final hasText = e.hasArticle || e.notesHtml.isNotEmpty;
 
+        final cat = categoryOf(e);
+        final book = bookFor(e);
+        final number = bookNumber(e) ?? e.number;
         return Scaffold(
+          extendBodyBehindAppBar: true,
           appBar: AppBar(
+            backgroundColor: Colors.transparent,
+            foregroundColor: Colors.white,
             actions: [
               IconButton(
                 tooltip: l.t('fontSize'),
@@ -118,153 +126,210 @@ class _EpisodeScreenState extends State<EpisodeScreen> {
                 ),
             ],
           ),
-          body: SafeArea(
-            top: false,
-            bottom: false,
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Cover(e, size: 112, radius: 12),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
+          body: ListView(
+            padding: const EdgeInsets.only(bottom: 32),
+            children: [
+              CategoryArt(
+                category: cat,
+                iconSize: 240,
+                child: SafeArea(
+                  bottom: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 56, 20, 28),
+                    child: Column(
+                      children: [
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(22),
+                            boxShadow: const [
+                              BoxShadow(
+                                color: Colors.black45,
+                                blurRadius: 24,
+                                offset: Offset(0, 10),
+                              ),
+                            ],
+                          ),
+                          child: Cover(e, size: 180, radius: 22),
+                        ),
+                        const SizedBox(height: 18),
+                        if (book != null) ...[
                           Text(
-                            [
-                              if (e.number != null)
-                                l.t('episode', {'n': e.number!}),
-                              formatDate(e.published),
-                              if (e.durationSec > 0)
+                            book.title,
+                            textAlign: TextAlign.center,
+                            textDirection: TextDirection.ltr,
+                            style: textTheme.titleLarge?.copyWith(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          Text(
+                            book.author,
+                            textAlign: TextAlign.center,
+                            textDirection: TextDirection.ltr,
+                            style: textTheme.bodyMedium?.copyWith(
+                              color: Colors.white70,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                        ],
+                        Text(
+                          e.title,
+                          textAlign: TextAlign.center,
+                          textDirection: TextDirection.rtl,
+                          style:
+                              (book == null
+                                      ? textTheme.titleLarge
+                                      : textTheme.titleMedium)
+                                  ?.copyWith(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w700,
+                                    height: 1.5,
+                                  ),
+                        ),
+                        const SizedBox(height: 12),
+                        Wrap(
+                          alignment: WrapAlignment.center,
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            if (!e.isBlog) _Pill(l.t(cat.nameKey), cat.icon),
+                            if (number != null)
+                              _Pill(l.t('episode', {'n': number}), null),
+                            _Pill(formatDate(e.published), null),
+                            if (e.durationSec > 0)
+                              _Pill(
                                 formatDuration(
                                   Duration(seconds: e.durationSec),
                                 ),
-                            ].join(' · '),
-                            style: textTheme.bodySmall,
-                          ),
-                          const SizedBox(height: 6),
-                          SizedBox(
-                            width: double.infinity,
-                            child: Text(
-                              e.title,
-                              textDirection: TextDirection.rtl,
-                              style: textTheme.titleLarge,
-                            ),
-                          ),
-                          if (e.subtitle.isNotEmpty && e.subtitle != e.title)
-                            SizedBox(
-                              width: double.infinity,
-                              child: Text(
-                                e.subtitle,
-                                textDirection: TextDirection.rtl,
-                                style: textTheme.bodyMedium,
+                                Icons.schedule,
                               ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                if (e.hasAudio)
-                  Row(
-                    children: [
-                      Expanded(
-                        child: FilledButton.icon(
-                          icon: Icon(
-                            isCurrent && scope.player.playing
-                                ? Icons.pause
-                                : Icons.play_arrow,
-                          ),
-                          label: Text(
-                            isCurrent && scope.player.playing
-                                ? l.t('pause')
-                                : (pos > Duration.zero && !played
-                                      ? l.t('resume', {
-                                          'time': formatDuration(pos),
-                                        })
-                                      : l.t('play')),
-                          ),
-                          onPressed: () => isCurrent
-                              ? scope.player.toggle()
-                              : scope.player.play(e),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      DownloadButton(e),
-                    ],
-                  ),
-                if (isCurrent && scope.player.error != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text(
-                      l.t('playbackError'),
-                      style: textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.error,
-                      ),
-                    ),
-                  ),
-                if (lib.isDownloaded(e))
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: Text(l.t('downloaded'), style: textTheme.bodySmall),
-                  ),
-                if (e.hasAudio) ...[
-                  const SizedBox(height: 16),
-                  VoicePanel(episode: e, target: _target!),
-                ],
-                const SizedBox(height: 16),
-                if (hasText) _textToolbar(e, l),
-                const SizedBox(height: 8),
-                if (_translating != null)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        LinearProgressIndicator(
-                          value: _translating! > 0 ? _translating : null,
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          l.t('translating', {
-                            'pct': (_translating! * 100).round(),
-                          }),
-                          style: textTheme.bodySmall,
+                          ],
                         ),
                       ],
                     ),
                   ),
-                if (_translationFailed)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    child: Text(
-                      l.t('translationFailed'),
-                      style: textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.error,
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (e.subtitle.isNotEmpty && e.subtitle != e.title)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 16),
+                        child: Text(
+                          e.subtitle,
+                          textDirection: TextDirection.rtl,
+                          style: textTheme.bodyMedium?.copyWith(height: 1.7),
+                        ),
                       ),
-                    ),
-                  ),
-                if (!hasText)
-                  Text(l.t('noText'))
-                else if (_showTranslation && _translation != null)
-                  _TranslatedText(
-                    blocks: _translation!,
-                    fontSize: lib.fontSize,
-                    target: _target!,
-                  )
-                else
-                  _OriginalText(
-                    html: (_showNotes || !e.hasArticle)
-                        ? e.notesHtml
-                        : e.articleHtml!,
-                    fontSize: lib.fontSize,
-                  ),
-              ],
-            ),
+                    const SizedBox(height: 16),
+                    if (e.hasAudio)
+                      Row(
+                        children: [
+                          Expanded(
+                            child: FilledButton.icon(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: cat.colors.first,
+                                foregroundColor: Colors.white,
+                              ),
+                              icon: Icon(
+                                isCurrent && scope.player.playing
+                                    ? Icons.pause
+                                    : Icons.play_arrow,
+                              ),
+                              label: Text(
+                                isCurrent && scope.player.playing
+                                    ? l.t('pause')
+                                    : (pos > Duration.zero && !played
+                                          ? l.t('resume', {
+                                              'time': formatDuration(pos),
+                                            })
+                                          : l.t('play')),
+                              ),
+                              onPressed: () => isCurrent
+                                  ? scope.player.toggle()
+                                  : scope.player.play(e),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          DownloadButton(e),
+                        ],
+                      ),
+                    if (isCurrent && scope.player.error != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Text(
+                          l.t('playbackError'),
+                          style: textTheme.bodySmall?.copyWith(
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                        ),
+                      ),
+                    if (lib.isDownloaded(e))
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          l.t('downloaded'),
+                          style: textTheme.bodySmall,
+                        ),
+                      ),
+                    if (e.hasAudio) ...[
+                      const SizedBox(height: 16),
+                      VoicePanel(episode: e, target: _target!),
+                    ],
+                    const SizedBox(height: 16),
+                    if (hasText) _textToolbar(e, l),
+                    const SizedBox(height: 8),
+                    if (_translating != null)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            LinearProgressIndicator(
+                              value: _translating! > 0 ? _translating : null,
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              l.t('translating', {
+                                'pct': (_translating! * 100).round(),
+                              }),
+                              style: textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                    if (_translationFailed)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        child: Text(
+                          l.t('translationFailed'),
+                          style: textTheme.bodySmall?.copyWith(
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                        ),
+                      ),
+                    if (!hasText)
+                      Text(l.t('noText'))
+                    else if (_showTranslation && _translation != null)
+                      _TranslatedText(
+                        blocks: _translation!,
+                        fontSize: lib.fontSize,
+                        target: _target!,
+                      )
+                    else
+                      _OriginalText(
+                        html: (_showNotes || !e.hasArticle)
+                            ? e.notesHtml
+                            : e.articleHtml!,
+                        fontSize: lib.fontSize,
+                      ),
+                  ],
+                ),
+              ),
+            ],
           ),
           bottomNavigationBar: const MiniPlayer(),
         );
@@ -378,6 +443,37 @@ class _TranslatedText extends StatelessWidget {
               ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _Pill extends StatelessWidget {
+  const _Pill(this.label, this.icon);
+  final String label;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.18),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 14, color: Colors.white),
+            const SizedBox(width: 5),
+          ],
+          Text(
+            label,
+            style: Theme.of(context).textTheme.labelMedium
+                ?.copyWith(color: Colors.white, fontWeight: FontWeight.w600),
+          ),
+        ],
       ),
     );
   }

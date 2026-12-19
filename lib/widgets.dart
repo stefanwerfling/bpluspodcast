@@ -199,7 +199,10 @@ Future<void> confirmDelete(BuildContext context, Episode e) async {
 
 /// Compact player shown at the bottom of the screens.
 class MiniPlayer extends StatelessWidget {
-  const MiniPlayer({super.key});
+  const MiniPlayer({super.key, this.safeBottom = true});
+
+  /// False when a navigation bar below already handles the system inset.
+  final bool safeBottom;
 
   @override
   Widget build(BuildContext context) {
@@ -215,6 +218,7 @@ class MiniPlayer extends StatelessWidget {
           color: scheme.surfaceContainerHigh,
           child: SafeArea(
             top: false,
+            bottom: safeBottom,
             child: InkWell(
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(builder: (_) => const PlayerScreen()),

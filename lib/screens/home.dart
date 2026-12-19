@@ -1,14 +1,22 @@
 import 'package:flutter/material.dart';
 
+import '../categories.dart';
+import '../design.dart';
 import '../feed.dart';
 import '../l10n.dart';
 import '../models.dart';
 import '../widgets.dart';
-import 'episode.dart';
+import 'category.dart';
 import 'settings.dart';
 
 enum _Filter { all, downloaded, article, unplayed }
 
+void openSettings(BuildContext context) =>
+    Navigator.of(context)
+        .push(MaterialPageRoute<void>(builder: (_) => const SettingsScreen()));
+
+/// App shell: Discover, Library and Blog with the mini player on top of the
+/// navigation bar.
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -17,9 +25,358 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
+  int _tab = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L10n.of(context);
+    return Scaffold(
+      body: IndexedStack(
+        index: _tab,
+        children: [
+          DiscoverTab(onShowLibrary: () => setState(() => _tab = 1)),
+          const LibraryTab(key: PageStorageKey('library')),
+          const LibraryTab(key: PageStorageKey('blog'), blog: true),
+        ],
+      ),
+      bottomNavigationBar: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const MiniPlayer(safeBottom: false),
+          NavigationBar(
+            selectedIndex: _tab,
+            onDestinationSelected: (i) => setState(() => _tab = i),
+            destinations: [
+              NavigationDestination(
+                icon: const Icon(Icons.explore_outlined),
+                selectedIcon: const Icon(Icons.explore),
+                label: l.t('tabDiscover'),
+              ),
+              NavigationDestination(
+                icon: const Icon(Icons.headphones_outlined),
+                selectedIcon: const Icon(Icons.headphones),
+                label: l.t('tabLibrary'),
+              ),
+              NavigationDestination(
+                icon: const Icon(Icons.article_outlined),
+                selectedIcon: const Icon(Icons.article),
+                label: l.t('tabBlog'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Start page: continue listening, latest episode and the category grid.
+class DiscoverTab extends StatelessWidget {
+  const DiscoverTab({super.key, required this.onShowLibrary});
+  final VoidCallback onShowLibrary;
+
+  @override
+  Widget build(BuildContext context) {
+    final scope = AppScope.of(context);
+    final l = L10n.of(context);
+    return ListenableBuilder(
+      listenable: scope.lib,
+      builder: (context, _) {
+        final lib = scope.lib;
+        final audio = lib.episodes.where((e) => e.hasAudio).toList();
+        final resume = audio
+            .where(
+              (e) => lib.progress(e) > 0.01 && !lib.finished.contains(e.id),
+            )
+            .take(10)
+            .toList();
+        final groups = groupByCategory(audio);
+        final cats = [
+          ...bookCategories.where((c) => groups[c.id]?.isNotEmpty ?? false),
+          if (groups[0]?.isNotEmpty ?? false) otherCategory,
+        ];
+        return RefreshIndicator(
+          onRefresh: lib.sync,
+          child: CustomScrollView(
+            slivers: [
+              SliverAppBar(
+                floating: true,
+                title: Row(
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: Image.asset('assets/icon/icon.png', width: 34),
+                    ),
+                    const SizedBox(width: 12),
+                    Text(l.t('appTitle')),
+                  ],
+                ),
+                actions: [
+                  IconButton(
+                    tooltip: l.t('refresh'),
+                    icon: const Icon(Icons.refresh),
+                    onPressed: lib.syncing ? null : lib.sync,
+                  ),
+                  IconButton(
+                    tooltip: l.t('settings'),
+                    icon: const Icon(Icons.settings_outlined),
+                    onPressed: () => openSettings(context),
+                  ),
+                ],
+              ),
+              SliverToBoxAdapter(child: _StatusBar()),
+              if (audio.isEmpty)
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(32),
+                      child: Text(
+                        l.t('noEpisodes'),
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  ),
+                )
+              else ...[
+                SliverToBoxAdapter(child: _HeroCard(audio.first)),
+                if (resume.isNotEmpty) ...[
+                  SliverToBoxAdapter(
+                    child: SectionHeader(l.t('continueListening')),
+                  ),
+                  SliverToBoxAdapter(
+                    child: SizedBox(
+                      height: 214,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        itemCount: resume.length,
+                        separatorBuilder: (_, _) => const SizedBox(width: 12),
+                        itemBuilder: (_, i) => _ResumeCard(resume[i]),
+                      ),
+                    ),
+                  ),
+                ],
+                SliverToBoxAdapter(child: SectionHeader(l.t('categories'))),
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  sliver: SliverGrid.builder(
+                    gridDelegate:
+                        const SliverGridDelegateWithMaxCrossAxisExtent(
+                          maxCrossAxisExtent: 240,
+                          mainAxisSpacing: 12,
+                          crossAxisSpacing: 12,
+                          childAspectRatio: 1.0,
+                        ),
+                    itemCount: cats.length,
+                    itemBuilder: (context, i) => CategoryCard(
+                      category: cats[i],
+                      episodes: groups[cats[i].id]!,
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => CategoryScreen(category: cats[i]),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                SliverToBoxAdapter(
+                  child: SectionHeader(
+                    l.t('newEpisodes'),
+                    action: l.t('seeAll'),
+                    onAction: onShowLibrary,
+                  ),
+                ),
+                SliverList.builder(
+                  itemCount: audio.length.clamp(0, 6) - 1,
+                  itemBuilder: (_, i) => EpisodeCard(audio[i + 1]),
+                ),
+                const SliverToBoxAdapter(child: SizedBox(height: 24)),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Large card of the newest episode on the category artwork.
+class _HeroCard extends StatelessWidget {
+  const _HeroCard(this.e);
+  final Episode e;
+
+  @override
+  Widget build(BuildContext context) {
+    final scope = AppScope.of(context);
+    final l = L10n.of(context);
+    final text = Theme.of(context).textTheme;
+    final cat = categoryOf(e);
+    final book = bookFor(e);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      child: SizedBox(
+        height: 220,
+        child: Card(
+          child: InkWell(
+            onTap: () => openEpisode(context, e),
+            child: CategoryArt(
+              category: cat,
+              iconSize: 200,
+              child: Padding(
+                padding: const EdgeInsets.all(18),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(18),
+                        boxShadow: const [
+                          BoxShadow(
+                            color: Colors.black45,
+                            blurRadius: 18,
+                            offset: Offset(0, 8),
+                          ),
+                        ],
+                      ),
+                      child: Cover(e, size: 120, radius: 18),
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.2),
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: Text(
+                              l.t('latestEpisode'),
+                              style: text.labelSmall?.copyWith(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          SizedBox(
+                            width: double.infinity,
+                            child: Text(
+                              e.title,
+                              maxLines: 3,
+                              overflow: TextOverflow.ellipsis,
+                              textDirection: TextDirection.rtl,
+                              style: text.titleMedium?.copyWith(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w800,
+                                height: 1.4,
+                              ),
+                            ),
+                          ),
+                          if (book != null)
+                            BookLine(book, compact: true, color: Colors.white),
+                          const SizedBox(height: 10),
+                          FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: Colors.white,
+                              foregroundColor: cat.colors.last,
+                              minimumSize: const Size(0, 40),
+                            ),
+                            onPressed: () => scope.player.play(e),
+                            icon: const Icon(Icons.play_arrow_rounded),
+                            label: Text(l.t('listenNow')),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Small card in the horizontal "continue listening" row.
+class _ResumeCard extends StatelessWidget {
+  const _ResumeCard(this.e);
+  final Episode e;
+
+  @override
+  Widget build(BuildContext context) {
+    final lib = AppScope.of(context).lib;
+    final text = Theme.of(context).textTheme;
+    final cat = categoryOf(e);
+    final book = bookFor(e);
+    return SizedBox(
+      width: 140,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: () => openEpisode(context, e),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Stack(
+              children: [
+                Cover(e, size: 140, radius: 18),
+                PositionedDirectional(
+                  start: 10,
+                  end: 10,
+                  bottom: 10,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: LinearProgressIndicator(
+                      value: lib.progress(e),
+                      minHeight: 5,
+                      color: Colors.white,
+                      backgroundColor: Colors.black38,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              book?.title ?? e.title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              textDirection: book == null ? TextDirection.rtl : null,
+              style: text.labelLarge?.copyWith(height: 1.3),
+            ),
+            Text(
+              L10n.of(context).t(cat.nameKey),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: text.labelSmall?.copyWith(color: cat.colors.first),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Searchable list of all podcast episodes or blog posts.
+class LibraryTab extends StatefulWidget {
+  const LibraryTab({super.key, this.blog = false});
+  final bool blog;
+
+  @override
+  State<LibraryTab> createState() => _LibraryTabState();
+}
+
+class _LibraryTabState extends State<LibraryTab> {
+  bool get _blog => widget.blog;
   String _query = '';
   _Filter _filter = _Filter.all;
-  bool _blog = false;
 
   /// Search index: episode id -> normalized searchable text.
   final Map<String, String> _searchCache = {};
@@ -96,170 +453,151 @@ class _HomeScreenState extends State<HomeScreen> {
         final lib = scope.lib;
         if (lib.syncing) _searchCache.clear();
         final list = _visible(_blog ? lib.blog : lib.episodes);
-        return DefaultTabController(
-          length: 2,
-          initialIndex: _blog ? 1 : 0,
-          child: Scaffold(
-            appBar: AppBar(
-              title: Text(l.t('appTitle')),
-              bottom: TabBar(
-                onTap: (i) => setState(() => _blog = i == 1),
-                tabs: [
-                  Tab(text: l.t('tabPodcast')),
-                  Tab(text: l.t('tabBlog')),
+        return Scaffold(
+          appBar: AppBar(
+            title: Text(l.t(_blog ? 'tabBlog' : 'tabLibrary')),
+            actions: [
+              IconButton(
+                tooltip: l.t('refresh'),
+                icon: const Icon(Icons.refresh),
+                onPressed: lib.syncing ? null : lib.sync,
+              ),
+              PopupMenuButton<String>(
+                onSelected: (v) {
+                  switch (v) {
+                    case 'all':
+                      _downloadAll(lib.episodes);
+                    case 'shown':
+                      _downloadAll(list);
+                    case 'cancel':
+                      scope.downloader.cancelAll();
+                    case 'voice':
+                      final target = l.translationTarget;
+                      final todo = list.where((e) => e.hasAudio).toList();
+                      scope.voice.enqueueAll(todo, target);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(l.t('queueAdded', {'n': todo.length})),
+                        ),
+                      );
+                    case 'settings':
+                      openSettings(context);
+                  }
+                },
+                itemBuilder: (_) => [
+                  if (!_blog)
+                    PopupMenuItem(
+                      value: 'all',
+                      child: Text(l.t('downloadAll')),
+                    ),
+                  if (!_blog && (_filter != _Filter.all || _query.isNotEmpty))
+                    PopupMenuItem(
+                      value: 'shown',
+                      child: Text(l.t('downloadFiltered')),
+                    ),
+                  if (!_blog &&
+                      scope.voice.transcriptionReady &&
+                      (_filter != _Filter.all || _query.isNotEmpty))
+                    PopupMenuItem(
+                      value: 'voice',
+                      child: Text(
+                        l.t('queueShown', {
+                          'lang': L10n.languageNames[l.translationTarget] ?? '',
+                        }),
+                      ),
+                    ),
+                  if (scope.downloader.pending > 0)
+                    PopupMenuItem(
+                      value: 'cancel',
+                      child: Text(l.t('cancelAll')),
+                    ),
+                  PopupMenuItem(
+                    value: 'settings',
+                    child: Text(l.t('settings')),
+                  ),
                 ],
               ),
-              actions: [
-                IconButton(
-                  tooltip: l.t('refresh'),
-                  icon: const Icon(Icons.refresh),
-                  onPressed: lib.syncing ? null : lib.sync,
-                ),
-                PopupMenuButton<String>(
-                  onSelected: (v) {
-                    switch (v) {
-                      case 'all':
-                        _downloadAll(lib.episodes);
-                      case 'shown':
-                        _downloadAll(list);
-                      case 'cancel':
-                        scope.downloader.cancelAll();
-                      case 'voice':
-                        final target = l.translationTarget;
-                        final todo = list.where((e) => e.hasAudio).toList();
-                        scope.voice.enqueueAll(todo, target);
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              l.t('queueAdded', {'n': todo.length}),
-                            ),
-                          ),
-                        );
-                      case 'settings':
-                        Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => const SettingsScreen(),
-                          ),
-                        );
-                    }
-                  },
-                  itemBuilder: (_) => [
-                    if (!_blog)
-                      PopupMenuItem(
-                        value: 'all',
-                        child: Text(l.t('downloadAll')),
-                      ),
-                    if (!_blog && (_filter != _Filter.all || _query.isNotEmpty))
-                      PopupMenuItem(
-                        value: 'shown',
-                        child: Text(l.t('downloadFiltered')),
-                      ),
-                    if (!_blog &&
-                        scope.voice.transcriptionReady &&
-                        (_filter != _Filter.all || _query.isNotEmpty))
-                      PopupMenuItem(
-                        value: 'voice',
-                        child: Text(
-                          l.t('queueShown', {
-                            'lang':
-                                L10n.languageNames[l.translationTarget] ?? '',
-                          }),
+            ],
+          ),
+          body: SafeArea(
+            top: false,
+            bottom: false,
+            child: Column(
+              children: [
+                _StatusBar(),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                  child: SearchBar(
+                    hintText: l.t('search'),
+                    leading: const Icon(Icons.search),
+                    onChanged: (v) => setState(() => _query = v),
+                    trailing: [
+                      if (_query.isNotEmpty)
+                        IconButton(
+                          icon: const Icon(Icons.clear),
+                          onPressed: () => setState(() => _query = ''),
                         ),
-                      ),
-                    if (scope.downloader.pending > 0)
-                      PopupMenuItem(
-                        value: 'cancel',
-                        child: Text(l.t('cancelAll')),
-                      ),
-                    PopupMenuItem(
-                      value: 'settings',
-                      child: Text(l.t('settings')),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ],
-            ),
-            body: SafeArea(
-              top: false,
-              bottom: false,
-              child: Column(
-                children: [
-                  _StatusBar(),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-                    child: SearchBar(
-                      hintText: l.t('search'),
-                      leading: const Icon(Icons.search),
-                      elevation: const WidgetStatePropertyAll(0),
-                      onChanged: (v) => setState(() => _query = v),
-                      trailing: [
-                        if (_query.isNotEmpty)
-                          IconButton(
-                            icon: const Icon(Icons.clear),
-                            onPressed: () => setState(() => _query = ''),
+                if (!_blog)
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 4,
+                    ),
+                    child: Row(
+                      children: [
+                        for (final f in _Filter.values)
+                          Padding(
+                            padding: const EdgeInsetsDirectional.only(end: 8),
+                            child: FilterChip(
+                              label: Text(
+                                l.t(switch (f) {
+                                  _Filter.all => 'filterAll',
+                                  _Filter.downloaded => 'filterDownloaded',
+                                  _Filter.article => 'filterArticle',
+                                  _Filter.unplayed => 'filterUnplayed',
+                                }),
+                              ),
+                              selected: _filter == f,
+                              onSelected: (_) => setState(() => _filter = f),
+                            ),
                           ),
                       ],
                     ),
                   ),
-                  if (!_blog)
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 4,
-                      ),
-                      child: Row(
-                        children: [
-                          for (final f in _Filter.values)
-                            Padding(
-                              padding: const EdgeInsetsDirectional.only(end: 8),
-                              child: FilterChip(
-                                label: Text(
-                                  l.t(switch (f) {
-                                    _Filter.all => 'filterAll',
-                                    _Filter.downloaded => 'filterDownloaded',
-                                    _Filter.article => 'filterArticle',
-                                    _Filter.unplayed => 'filterUnplayed',
-                                  }),
-                                ),
-                                selected: _filter == f,
-                                onSelected: (_) => setState(() => _filter = f),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  Expanded(
-                    child: RefreshIndicator(
-                      onRefresh: lib.sync,
-                      child: list.isEmpty
-                          ? ListView(
-                              children: [
-                                Padding(
-                                  padding: const EdgeInsets.all(32),
-                                  child: Text(
-                                    l.t(
-                                      (_blog ? lib.blog : lib.episodes).isEmpty
-                                          ? (_blog ? 'noBlog' : 'noEpisodes')
-                                          : 'noResults',
-                                    ),
-                                    textAlign: TextAlign.center,
+                Expanded(
+                  child: RefreshIndicator(
+                    onRefresh: lib.sync,
+                    child: list.isEmpty
+                        ? ListView(
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.all(32),
+                                child: Text(
+                                  l.t(
+                                    (_blog ? lib.blog : lib.episodes).isEmpty
+                                        ? (_blog ? 'noBlog' : 'noEpisodes')
+                                        : 'noResults',
                                   ),
+                                  textAlign: TextAlign.center,
                                 ),
-                              ],
-                            )
-                          : ListView.builder(
-                              itemCount: list.length,
-                              itemBuilder: (context, i) => _blog
-                                  ? _BlogTile(list[i])
-                                  : _EpisodeTile(list[i]),
-                            ),
-                    ),
+                              ),
+                            ],
+                          )
+                        : ListView.builder(
+                            padding: const EdgeInsets.only(top: 4, bottom: 16),
+                            itemCount: list.length,
+                            itemBuilder: (context, i) => _blog
+                                ? BlogCard(list[i])
+                                : EpisodeCard(list[i]),
+                          ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
-            bottomNavigationBar: const MiniPlayer(),
           ),
         );
       },
@@ -322,134 +660,73 @@ class _StatusBar extends StatelessWidget {
   }
 }
 
-class _EpisodeTile extends StatelessWidget {
-  const _EpisodeTile(this.e);
+class BlogCard extends StatelessWidget {
+  const BlogCard(this.e, {super.key});
   final Episode e;
 
   @override
   Widget build(BuildContext context) {
-    final scope = AppScope.of(context);
     final l = L10n.of(context);
-    final lib = scope.lib;
-    final progress = lib.progress(e);
-    final played = lib.finished.contains(e.id);
-    final meta = [
-      if (e.number != null) '#${e.number}',
-      formatDate(e.published),
-      if (e.durationSec > 0) formatDuration(Duration(seconds: e.durationSec)),
-      if (!e.hasAudio) l.t('textOnly'),
-    ].join(' · ');
-    final textTheme = Theme.of(context).textTheme;
-    return InkWell(
-      onTap: () => Navigator.of(context).push(
-        MaterialPageRoute<void>(builder: (_) => EpisodeScreen(episodeId: e.id)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 4, 8),
-        child: Row(
-          children: [
-            Opacity(opacity: played ? 0.55 : 1, child: Cover(e)),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    e.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    textDirection: TextDirection.rtl,
-                    style: textTheme.titleSmall?.copyWith(
-                      color: played ? Theme.of(context).disabledColor : null,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Row(
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    final plain = htmlToText(e.articleHtml ?? '');
+    final words = plain.split(RegExp(r'\s+')).length;
+    final minutes = (words / 200).ceil().clamp(1, 999);
+    final teaser = plain.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      child: Card(
+        child: InkWell(
+          onTap: () => openEpisode(context, e),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Cover(e, size: 92, radius: 14),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Flexible(
-                        child: Text(
-                          meta,
-                          style: textTheme.bodySmall,
-                          overflow: TextOverflow.ellipsis,
+                      Text(
+                        e.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        textDirection: TextDirection.rtl,
+                        style: text.titleSmall?.copyWith(height: 1.4),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        teaser,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        textDirection: TextDirection.rtl,
+                        style: text.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                          height: 1.5,
                         ),
                       ),
-                      if (e.hasArticle) ...[
-                        const SizedBox(width: 6),
-                        Icon(
-                          Icons.article_outlined,
-                          size: 14,
-                          color: textTheme.bodySmall?.color,
-                        ),
-                      ],
-                      if (played) ...[
-                        const SizedBox(width: 6),
-                        Icon(
-                          Icons.check,
-                          size: 14,
-                          color: textTheme.bodySmall?.color,
-                        ),
-                      ],
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          Icon(Icons.schedule, size: 14, color: scheme.primary),
+                          const SizedBox(width: 4),
+                          Text(
+                            '${formatDate(e.published)} · '
+                            '${l.t('readTime', {'n': minutes})}',
+                            style: text.labelSmall?.copyWith(
+                              color: scheme.primary,
+                            ),
+                          ),
+                        ],
+                      ),
                     ],
                   ),
-                  if (progress > 0 && !played)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 6),
-                      child: LinearProgressIndicator(
-                        value: progress,
-                        minHeight: 3,
-                      ),
-                    ),
-                ],
-              ),
+                ),
+              ],
             ),
-            DownloadButton(e),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _BlogTile extends StatelessWidget {
-  const _BlogTile(this.e);
-  final Episode e;
-
-  @override
-  Widget build(BuildContext context) {
-    final l = L10n.of(context);
-    final textTheme = Theme.of(context).textTheme;
-    final words = htmlToText(e.articleHtml ?? '').split(RegExp(r'\s+')).length;
-    final minutes = (words / 200).ceil().clamp(1, 999);
-    return InkWell(
-      onTap: () => Navigator.of(context).push(
-        MaterialPageRoute<void>(builder: (_) => EpisodeScreen(episodeId: e.id)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-        child: Row(
-          children: [
-            Cover(e),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    e.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    textDirection: TextDirection.rtl,
-                    style: textTheme.titleSmall,
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    '${formatDate(e.published)} · ${l.t('readTime', {'n': minutes})}',
-                    style: textTheme.bodySmall,
-                  ),
-                ],
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );

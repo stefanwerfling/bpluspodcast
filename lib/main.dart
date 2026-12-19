@@ -9,6 +9,7 @@ import 'downloads.dart';
 import 'l10n.dart';
 import 'library.dart';
 import 'player.dart';
+import 'theme.dart';
 import 'screens/home.dart';
 import 'translator.dart';
 import 'voice.dart';
@@ -64,18 +65,11 @@ class BPlusApp extends StatelessWidget {
     return ListenableBuilder(
       listenable: lib,
       builder: (context, _) {
-        ThemeData theme(Brightness b) => ThemeData(
-          colorScheme: ColorScheme.fromSeed(
-            seedColor: const Color(0xFF2E6B5E),
-            brightness: b,
-          ),
-          useMaterial3: true,
-        );
         return MaterialApp(
           onGenerateTitle: (ctx) => L10n.of(ctx).t('appTitle'),
           debugShowCheckedModeBanner: false,
-          theme: theme(Brightness.light),
-          darkTheme: theme(Brightness.dark),
+          theme: buildTheme(Brightness.light),
+          darkTheme: buildTheme(Brightness.dark),
           // null = follow the system language (falls back to English).
           locale: lib.language == 'system' ? null : Locale(lib.language),
           supportedLocales: L10n.supported,
