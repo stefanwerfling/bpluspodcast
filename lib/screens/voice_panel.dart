@@ -4,6 +4,7 @@ import '../l10n.dart';
 import '../models.dart';
 import '../voice.dart';
 import '../widgets.dart';
+import 'queue.dart';
 import 'settings.dart';
 
 /// "Listen in German" card on the episode screen: creates the transcript,
@@ -12,6 +13,10 @@ class VoicePanel extends StatelessWidget {
   const VoicePanel({super.key, required this.episode, required this.target});
   final Episode episode;
   final String target;
+
+  void _openQueue(BuildContext context) =>
+      Navigator.of(context)
+          .push(MaterialPageRoute<void>(builder: (_) => const QueueScreen()));
 
   @override
   Widget build(BuildContext context) {
@@ -94,9 +99,19 @@ class VoicePanel extends StatelessWidget {
             if (!job.cancelled)
               Align(
                 alignment: AlignmentDirectional.centerEnd,
-                child: TextButton(
-                  onPressed: voice.cancelJob,
-                  child: Text(l.t('voiceCancel')),
+                child: Wrap(
+                  spacing: 8,
+                  children: [
+                    if (voice.queue.length > 1)
+                      TextButton(
+                        onPressed: () => _openQueue(context),
+                        child: Text(l.t('queueEdit')),
+                      ),
+                    TextButton(
+                      onPressed: voice.cancelJob,
+                      child: Text(l.t('voiceCancel')),
+                    ),
+                  ],
                 ),
               ),
           ]);
@@ -125,6 +140,10 @@ class VoicePanel extends StatelessWidget {
                 TextButton(
                   onPressed: () => voice.dequeue(e),
                   child: Text(l.t('voiceRemoveQueue')),
+                ),
+                TextButton(
+                  onPressed: () => _openQueue(context),
+                  child: Text(l.t('queueEdit')),
                 ),
               ],
             ),

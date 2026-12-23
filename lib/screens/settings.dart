@@ -6,6 +6,7 @@ import 'package:flutter_tts/flutter_tts.dart';
 import '../l10n.dart';
 import '../models.dart';
 import '../translator.dart';
+import 'queue.dart';
 import '../voice.dart';
 import '../widgets.dart';
 
@@ -206,9 +207,9 @@ class _TranscriptionSettings extends StatelessWidget {
             subtitle: voice.waitingForCharger
                 ? Text(l.t('waitingCharger'))
                 : null,
-            trailing: TextButton(
-              onPressed: voice.clearQueue,
-              child: Text(l.t('clearQueue')),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const QueueScreen()),
             ),
           ),
         Padding(

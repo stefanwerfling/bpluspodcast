@@ -401,16 +401,43 @@ class VoiceService extends ChangeNotifier {
     unawaited(_pump());
   }
 
-  Future<void> dequeue(Episode e) async {
-    if (isRunning(e)) {
+  Future<void> dequeue(Episode e) => removeFromQueue(e.baseId);
+
+  /// Removes the entry [id] from the queue (cancelling it if it runs).
+  Future<void> removeFromQueue(String id) async {
+    if (job?.episodeId == id) {
       job?.cancelled = true;
     } else {
-      queue.removeWhere((q) => q.id == e.baseId);
+      queue.removeWhere((q) => q.id == id);
       await _saveQueue();
     }
     notifyListeners();
     if (queue.isEmpty && job == null) await _stopForeground();
   }
+
+  /// Moves a queue entry to [newIndex] (already adjusted for the removal,
+  /// like [ReorderableListView.onReorderItem]). A running job keeps
+  /// running; the order decides what comes next.
+  Future<void> reorderQueue(int oldIndex, int newIndex) async {
+    if (oldIndex < 0 || oldIndex >= queue.length) return;
+    final item = queue.removeAt(oldIndex);
+    queue.insert(newIndex.clamp(0, queue.length), item);
+    await _saveQueue();
+    notifyListeners();
+  }
+
+  /// Interrupts the running job but keeps it queued (at the end), so the
+  /// next entry starts now. Finished steps and transcription chunks stay
+  /// stored, so it later continues where it stopped.
+  void postponeJob() {
+    final j = job;
+    if (j == null) return;
+    _postponeId = j.episodeId;
+    j.cancelled = true;
+    notifyListeners();
+  }
+
+  String? _postponeId;
 
   Future<void> clearQueue() async {
     job?.cancelled = true;
@@ -444,28 +471,37 @@ class VoiceService extends ChangeNotifier {
     _pumping = true;
     try {
       while (queue.isNotEmpty) {
-        if (!transcriptionReady && !queue.every((q) => _hasOriginal(q.id))) {
-          break; // model missing or disabled
-        }
-        final mustWait =
-            lib.voiceOnlyCharging &&
-            (Platform.isAndroid || Platform.isIOS) &&
-            !_charging &&
-            !_ignoreChargerOnce;
-        if (mustWait) {
-          waitingForCharger = true;
-          notifyListeners();
-          await _startForeground(null);
-          _updateForegroundText(waitingText?.call() ?? '');
-          break; // resumed by the battery listener or startNow()
+        // Episodes that are already transcribed only need translation and
+        // speech synthesis: run them first, without waiting for a charger,
+        // so they are not stuck behind an hour-long transcription.
+        final light = queue.where((q) => _hasOriginal(q.id)).firstOrNull;
+        if (light == null) {
+          if (!transcriptionReady) break; // model missing or disabled
+          final mustWait =
+              lib.voiceOnlyCharging &&
+              (Platform.isAndroid || Platform.isIOS) &&
+              !_charging &&
+              !_ignoreChargerOnce;
+          if (mustWait) {
+            waitingForCharger = true;
+            notifyListeners();
+            await _startForeground(null);
+            _updateForegroundText(waitingText?.call() ?? '');
+            break; // resumed by the battery listener or startNow()
+          }
         }
         waitingForCharger = false;
-        final next = queue.first;
+        final next = light ?? queue.first;
         final e = lib.byId(next.id);
         if (e != null) {
           await _run(e, next.target);
         }
-        if (queue.isNotEmpty && queue.first.id == next.id) queue.removeAt(0);
+        final idx = queue.indexWhere((q) => q.id == next.id);
+        if (idx >= 0) {
+          final entry = queue.removeAt(idx);
+          if (_postponeId == next.id) queue.add(entry);
+        }
+        _postponeId = null;
         await _saveQueue();
         notifyListeners();
       }
