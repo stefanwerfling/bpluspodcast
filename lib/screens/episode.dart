@@ -77,6 +77,15 @@ class _EpisodeScreenState extends State<EpisodeScreen> {
     }
   }
 
+  Future<void> _deleteTranslation(Episode e) async {
+    await AppScope.of(context).translator.deleteCached(e, _target!);
+    if (!mounted) return;
+    setState(() {
+      _translation = null;
+      _showTranslation = false;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final scope = AppScope.of(context);
@@ -372,6 +381,14 @@ class _EpisodeScreenState extends State<EpisodeScreen> {
             onPressed: _translating != null
                 ? null
                 : () => _translate(e, force: true),
+          ),
+        if (showingTranslation)
+          IconButton(
+            tooltip: l.t('deleteTranslation'),
+            icon: const Icon(Icons.delete_outline),
+            onPressed: _translating != null
+                ? null
+                : () => _deleteTranslation(e),
           ),
       ],
     );

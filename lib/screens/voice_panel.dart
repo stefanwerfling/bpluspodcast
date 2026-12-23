@@ -46,12 +46,30 @@ class VoicePanel extends StatelessWidget {
                 ),
               ),
               if ((hasOriginal || hasVoice || voice.hasPartialTranscript(e)) &&
-                  !running)
+                  !running &&
+                  queuePos == 0)
                 PopupMenuButton<String>(
                   onSelected: (v) {
-                    if (v == 'delete') voice.deleteVoice(e);
+                    switch (v) {
+                      case 'retranslate':
+                        voice.retranslate(e, target);
+                      case 'deleteTranslation':
+                        voice.deleteTranslation(e, target);
+                      case 'delete':
+                        voice.deleteVoice(e);
+                    }
                   },
                   itemBuilder: (_) => [
+                    if (hasOriginal)
+                      PopupMenuItem(
+                        value: 'retranslate',
+                        child: Text(l.t('retranslate')),
+                      ),
+                    if (hasOriginal)
+                      PopupMenuItem(
+                        value: 'deleteTranslation',
+                        child: Text(l.t('deleteTranslation')),
+                      ),
                     PopupMenuItem(
                       value: 'delete',
                       child: Text(l.t('voiceDelete')),

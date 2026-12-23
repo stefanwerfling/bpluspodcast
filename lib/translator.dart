@@ -1,5 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 
 import 'package:google_mlkit_translation/google_mlkit_translation.dart';
 import 'package:html/dom.dart' as dom;
@@ -88,9 +92,32 @@ class ArticleTranslator {
     }
   }
 
+  /// Deletes the finished translation and its per-paragraph cache.
   Future<void> deleteCached(Episode e, String target) async {
-    final f = lib.translationFile(e, target);
-    if (await f.exists()) await f.delete();
+    for (final f in [
+      lib.translationFile(e, target),
+      lib.translationPartsFile(e.id, target),
+    ]) {
+      if (await f.exists()) await f.delete();
+    }
+  }
+
+  /// Deletes every cached translation (articles and transcripts).
+  Future<void> clearAll() async {
+    if (!await lib.translationDir.exists()) return;
+    await for (final f in lib.translationDir.list()) {
+      if (f is File) await f.delete();
+    }
+  }
+
+  /// Bytes used by cached translations.
+  Future<int> cacheSize() async {
+    var total = 0;
+    if (!await lib.translationDir.exists()) return 0;
+    await for (final f in lib.translationDir.list()) {
+      if (f is File) total += await f.length();
+    }
+    return total;
   }
 
   /// Translates the episode's article (or show notes if there is no article).
@@ -108,6 +135,7 @@ class ArticleTranslator {
     final result = await translateBlocks(
       [title, ...source],
       target,
+      cacheKey: e.id,
       onProgress: onProgress,
     );
 
@@ -116,56 +144,105 @@ class ArticleTranslator {
       jsonEncode(result.map((b) => b.toJson()).toList()),
       flush: true,
     );
+    final parts = lib.translationPartsFile(e.id, target);
+    if (await parts.exists()) await parts.delete();
     return result;
   }
 
   /// Translates Persian [blocks] with the configured engine, falling back to
   /// the on-device model when the online service is unreachable.
+  ///
+  /// With a [cacheKey], every translated paragraph is stored right away, so
+  /// a failed or interrupted run continues with the missing paragraphs only.
   Future<List<TextBlock>> translateBlocks(
     List<TextBlock> blocks,
     String target, {
+    String? cacheKey,
     void Function(double)? onProgress,
   }) async {
+    final cache = _PartsCache(
+      cacheKey == null ? null : lib.translationPartsFile(cacheKey, target),
+    );
+    await cache.load();
+    final out = List<String?>.generate(
+      blocks.length,
+      (i) => cache[blocks[i].text],
+    );
+    void progress() =>
+        onProgress?.call(out.where((t) => t != null).length / blocks.length);
+    progress();
+
+    void store(int i, String text) {
+      out[i] = text;
+      cache[blocks[i].text] = text;
+      progress();
+    }
+
     final useDevice =
         lib.translationEngine == 'device' && deviceTranslationSupported;
     try {
-      return useDevice
-          ? await _translateOnDevice(blocks, target, onProgress)
-          : await _translateOnline(blocks, target, onProgress);
-    } catch (err) {
-      if (!useDevice && deviceTranslationSupported) {
+      if (useDevice) {
+        await _translateOnDevice(blocks, target, out, store);
+      } else {
         try {
-          return await _translateOnDevice(blocks, target, onProgress);
-        } catch (err2) {
-          throw TranslationUnavailable(err2);
+          await _translateOnline(blocks, target, out, store);
+        } catch (err) {
+          if (!deviceTranslationSupported) rethrow;
+          debugPrint('Online translation failed, using the device: $err');
+          await _translateOnDevice(blocks, target, out, store);
         }
       }
+    } catch (err) {
       throw TranslationUnavailable(err);
+    } finally {
+      await cache.flush();
     }
+    return [
+      for (var i = 0; i < blocks.length; i++) TextBlock(blocks[i].tag, out[i]!),
+    ];
   }
 
-  Future<List<TextBlock>> _translateOnline(
+  Future<void> _translateOnline(
     List<TextBlock> blocks,
     String target,
-    void Function(double)? onProgress,
+    List<String?> out,
+    void Function(int, String) store,
   ) async {
     // A few requests in parallel – one request per paragraph is slow otherwise.
-    final out = List<TextBlock?>.filled(blocks.length, null);
+    final todo = [
+      for (var i = 0; i < blocks.length; i++)
+        if (out[i] == null) i,
+    ];
     var next = 0;
-    var done = 0;
+    Object? failure;
     Future<void> worker() async {
-      while (next < blocks.length) {
-        final i = next++;
-        out[i] = TextBlock(
-          blocks[i].tag,
-          await _onlineRequest(blocks[i].text, target),
-        );
-        onProgress?.call(++done / blocks.length);
+      while (next < todo.length && failure == null) {
+        final i = todo[next++];
+        try {
+          store(i, await _onlineWithRetry(blocks[i].text, target));
+        } catch (err) {
+          failure ??= err;
+        }
       }
     }
 
-    await Future.wait(List.generate(4, (_) => worker()));
-    return out.cast<TextBlock>();
+    await Future.wait(List.generate(3, (_) => worker()));
+    if (failure != null) throw failure!;
+  }
+
+  /// The free endpoint rate-limits long texts (HTTP 429) and drops requests
+  /// on flaky mobile connections: retry with growing pauses.
+  Future<String> _onlineWithRetry(String text, String target) async {
+    const attempts = 5;
+    for (var a = 1; ; a++) {
+      try {
+        return await _onlineRequest(text, target);
+      } catch (err) {
+        if (a >= attempts) rethrow;
+        debugPrint('Translation request failed ($a/$attempts): $err');
+        await Future<void>.delayed(Duration(seconds: 2 * a * a));
+      }
+    }
   }
 
   Future<String> _onlineRequest(String text, String target) async {
@@ -206,10 +283,11 @@ class ArticleTranslator {
     return true;
   }
 
-  Future<List<TextBlock>> _translateOnDevice(
+  Future<void> _translateOnDevice(
     List<TextBlock> blocks,
     String target,
-    void Function(double)? onProgress,
+    List<String?> out,
+    void Function(int, String) store,
   ) async {
     final mm = OnDeviceTranslatorModelManager();
     for (final code in {sourceLang, target}) {
@@ -225,19 +303,62 @@ class ArticleTranslator {
       targetLanguage: _mlLang(target),
     );
     try {
-      final out = <TextBlock>[];
       for (var i = 0; i < blocks.length; i++) {
-        out.add(
-          TextBlock(
-            blocks[i].tag,
-            await translator.translateText(blocks[i].text),
-          ),
-        );
-        onProgress?.call((i + 1) / blocks.length);
+        if (out[i] != null) continue;
+        store(i, await translator.translateText(blocks[i].text));
       }
-      return out;
     } finally {
       await translator.close();
     }
+  }
+}
+
+/// Source paragraph -> translation, written to disk every few entries.
+class _PartsCache {
+  _PartsCache(this.file);
+  final File? file;
+  final Map<String, String> _map = {};
+  var _dirty = 0;
+  Future<void>? _writing;
+
+  static String _key(String text) => sha1.convert(utf8.encode(text)).toString();
+
+  Future<void> load() async {
+    final f = file;
+    if (f == null || !await f.exists()) return;
+    try {
+      (jsonDecode(await f.readAsString()) as Map).forEach(
+        (k, v) => _map[k as String] = v as String,
+      );
+    } catch (_) {
+      // broken cache: start over
+    }
+  }
+
+  String? operator [](String text) => _map[_key(text)];
+
+  void operator []=(String text, String translation) {
+    if (translation.trim().isEmpty && text.trim().isNotEmpty) return;
+    _map[_key(text)] = translation;
+    if (++_dirty >= 10) unawaited(flush());
+  }
+
+  Future<void> flush() async {
+    final f = file;
+    if (f == null) return;
+    while (_writing != null) {
+      final w = _writing;
+      await w;
+      if (identical(w, _writing)) _writing = null;
+    }
+    if (_dirty == 0) return;
+    _dirty = 0;
+    final tmp = File('${f.path}.tmp');
+    _writing = tmp
+        .writeAsString(jsonEncode(_map), flush: true)
+        .then((_) => tmp.rename(f.path))
+        .then((_) {});
+    await _writing;
+    _writing = null;
   }
 }

@@ -82,6 +82,12 @@ class Library extends ChangeNotifier {
   File translationFile(Episode e, String lang) =>
       File('${translationDir.path}/${e.id}_$lang.json');
 
+  /// Per-paragraph translation cache, so an interrupted or partly failed
+  /// translation resumes instead of starting over. [key] names the source
+  /// text (an episode article or a transcript).
+  File translationPartsFile(String key, String lang) =>
+      File('${translationDir.path}/${key}_$lang.parts.json');
+
   /// Transcript of the episode audio in [lang] ('fa' = original).
   File transcriptFile(Episode e, String lang) =>
       File('${transcriptDir.path}/${e.baseId}_$lang.json');

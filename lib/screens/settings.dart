@@ -94,6 +94,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ],
                 ),
               ),
+              const _TranslationCacheTile(),
               const Divider(),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
@@ -436,6 +437,53 @@ class _TtsSettingsState extends State<_TtsSettings> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _TranslationCacheTile extends StatefulWidget {
+  const _TranslationCacheTile();
+
+  @override
+  State<_TranslationCacheTile> createState() => _TranslationCacheTileState();
+}
+
+class _TranslationCacheTileState extends State<_TranslationCacheTile> {
+  Future<int>? _size;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _size ??= AppScope.of(context).translator.cacheSize();
+  }
+
+  Future<void> _clear() async {
+    final scope = AppScope.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final text = L10n.of(context).t('translationCacheCleared');
+    await scope.translator.clearAll();
+    scope.lib.touch();
+    if (!mounted) return;
+    setState(() => _size = scope.translator.cacheSize());
+    messenger.showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L10n.of(context);
+    return FutureBuilder<int>(
+      future: _size,
+      builder: (context, snap) => ListTile(
+        leading: const Icon(Icons.delete_sweep_outlined),
+        title: Text(l.t('clearTranslationCache')),
+        subtitle: Text(
+          l.t('clearTranslationCacheDesc', {
+            'size': snap.hasData ? formatBytes(snap.data!) : '…',
+          }),
+        ),
+        enabled: (snap.data ?? 0) > 0,
+        onTap: _clear,
+      ),
     );
   }
 }

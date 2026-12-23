@@ -268,6 +268,34 @@ class VoiceService extends ChangeNotifier {
   /// Whether a transcription of [e] was started and can be resumed.
   bool hasPartialTranscript(Episode e) => _partialFile(e).existsSync();
 
+  String _partsKey(Episode e) => '${e.baseId}_transcript';
+
+  /// Deletes the translated transcript and its read-aloud audio, keeping the
+  /// Persian transcript. With [clearCache] the paragraph cache goes too, so
+  /// the next run translates everything from scratch.
+  Future<void> deleteTranslation(
+    Episode e,
+    String target, {
+    bool clearCache = true,
+  }) async {
+    for (final f in [
+      lib.transcriptFile(e, target),
+      lib.voiceAudioFile(e, target),
+      if (clearCache) lib.translationPartsFile(_partsKey(e), target),
+    ]) {
+      if (await f.exists()) await f.delete();
+    }
+    lib.touch();
+    notifyListeners();
+  }
+
+  /// Translates the transcript again (ignoring the cache) and re-creates
+  /// the read-aloud audio.
+  Future<void> retranslate(Episode e, String target) async {
+    await deleteTranslation(e, target);
+    await enqueue(e, target);
+  }
+
   Future<void> deleteVoice(Episode e) async {
     for (final f in [
       lib.transcriptFile(e, 'fa'),
@@ -276,6 +304,7 @@ class VoiceService extends ChangeNotifier {
       for (final l in ['de', 'en']) ...[
         lib.transcriptFile(e, l),
         lib.voiceAudioFile(e, l),
+        lib.translationPartsFile(_partsKey(e), l),
       ],
     ]) {
       if (await f.exists()) await f.delete();
@@ -486,6 +515,7 @@ class VoiceService extends ChangeNotifier {
         final blocks = await translator.translateBlocks(
           [for (final p in fa) TextBlock('p', p.text)],
           target,
+          cacheKey: _partsKey(e),
           onProgress: (p) => _progress(j, p),
         );
         tr = [
