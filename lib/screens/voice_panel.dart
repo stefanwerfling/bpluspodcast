@@ -51,8 +51,7 @@ class VoicePanel extends StatelessWidget {
                 ),
               ),
               if ((hasOriginal || hasVoice || voice.hasPartialTranscript(e)) &&
-                  !running &&
-                  queuePos == 0)
+                  !running)
                 PopupMenuButton<String>(
                   onSelected: (v) {
                     switch (v) {
