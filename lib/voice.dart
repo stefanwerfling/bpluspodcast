@@ -491,6 +491,13 @@ class VoiceService extends ChangeNotifier {
           }
         }
         waitingForCharger = false;
+        if (light != null && queue.first.id != light.id) {
+          // Show what runs at the top of the queue.
+          queue
+            ..remove(light)
+            ..insert(0, light);
+          await _saveQueue();
+        }
         final next = light ?? queue.first;
         final e = lib.byId(next.id);
         if (e != null) {
