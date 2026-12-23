@@ -56,6 +56,8 @@ class VoicePanel extends StatelessWidget {
                 PopupMenuButton<String>(
                   onSelected: (v) {
                     switch (v) {
+                      case 'revoice':
+                        voice.recreateVoice(e, target);
                       case 'retranslate':
                         voice.retranslate(e, target);
                       case 'deleteTranslation':
@@ -65,6 +67,11 @@ class VoicePanel extends StatelessWidget {
                     }
                   },
                   itemBuilder: (_) => [
+                    if (hasTranslation && voiceSupported)
+                      PopupMenuItem(
+                        value: 'revoice',
+                        child: Text(l.t('voiceRecreate')),
+                      ),
                     if (hasOriginal)
                       PopupMenuItem(
                         value: 'retranslate',

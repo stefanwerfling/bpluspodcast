@@ -289,6 +289,14 @@ class VoiceService extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Creates the read-aloud audio again from the stored translation.
+  Future<void> recreateVoice(Episode e, String target) async {
+    final f = lib.voiceAudioFile(e, target);
+    if (await f.exists()) await f.delete();
+    lib.touch();
+    await enqueue(e, target);
+  }
+
   /// Translates the transcript again (ignoring the cache) and re-creates
   /// the read-aloud audio.
   Future<void> retranslate(Episode e, String target) async {
@@ -810,6 +818,9 @@ class VoiceService extends ChangeNotifier {
 
   bool gpuCrashed = false;
 
+  /// Sample rate of the generated read-aloud audio.
+  static const _voiceRate = 24000;
+
   Future<void> _synthesize(
     Episode e,
     String target,
@@ -840,10 +851,23 @@ class VoiceService extends ChangeNotifier {
         for (final chunk in _splitForTts(paragraphs[i].text, maxLen)) {
           final path = '${work.path}/p${i.toString().padLeft(5, '0')}_$k.wav';
           k++;
-          final ok = await tts.synthesizeToFile(chunk, path, true);
-          if (ok != 1 || !File(path).existsSync()) {
+          final raw = '$path.raw.wav';
+          final ok = await tts.synthesizeToFile(chunk, raw, true);
+          if (ok != 1 || !File(raw).existsSync()) {
             throw Exception('Text-to-speech failed (paragraph $i)');
           }
+          // The engine may switch between its network and local variant
+          // (48 vs 22 kHz). ffmpeg's concat demuxer reads every part with
+          // the first part's sample rate, so mixed parts would play at the
+          // wrong speed and pitch: bring every part to one format first.
+          final conv = await FFmpegKit.executeWithArguments([
+            '-y', '-i', raw, '-ar', '$_voiceRate', '-ac', '1', //
+            '-c:a', 'pcm_s16le', path,
+          ]);
+          if (!ReturnCode.isSuccess(await conv.getReturnCode())) {
+            throw Exception('Resampling failed (paragraph $i)');
+          }
+          await File(raw).delete();
           parts.add(path);
           offsetMs += _wavDurationMs(File(path));
         }

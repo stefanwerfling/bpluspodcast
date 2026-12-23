@@ -83,6 +83,7 @@ class L10n {
       'translating': 'Translating … {pct}%',
       'translationFailed': 'Translation failed. Check your connection or switch to on-device translation in the settings.',
       'retranslate': 'Translate again',
+      'voiceRecreate': 'Read aloud again',
       'deleteTranslation': 'Delete translation',
       'clearTranslationCache': 'Clear translation cache',
       'clearTranslationCacheDesc':
@@ -256,6 +257,7 @@ class L10n {
       'translating': 'Übersetze … {pct} %',
       'translationFailed': 'Übersetzung fehlgeschlagen. Prüfe die Verbindung oder wähle in den Einstellungen die Übersetzung auf dem Gerät.',
       'retranslate': 'Neu übersetzen',
+      'voiceRecreate': 'Neu vorlesen',
       'deleteTranslation': 'Übersetzung löschen',
       'clearTranslationCache': 'Übersetzungs-Cache leeren',
       'clearTranslationCacheDesc': 'Gespeicherte Übersetzungen: {size}. Transkripte und Audio bleiben erhalten.',
@@ -424,6 +426,7 @@ class L10n {
       'translating': 'در حال ترجمه … {pct}٪',
       'translationFailed': 'ترجمه ناموفق بود. اتصال را بررسی کنید یا در تنظیمات ترجمه روی دستگاه را انتخاب کنید.',
       'retranslate': 'ترجمهٔ دوباره',
+      'voiceRecreate': 'خواندن دوباره',
       'deleteTranslation': 'حذف ترجمه',
       'clearTranslationCache': 'پاک کردن حافظهٔ ترجمه',
       'clearTranslationCacheDesc':
