@@ -650,8 +650,11 @@ class VoiceService extends ChangeNotifier {
 
   /// Length of one transcription chunk. After each chunk the result is
   /// stored, so an interrupted job (app killed, phone restarted, cancelled)
-  /// resumes where it stopped and loses at most one chunk.
-  static const chunkMs = 10 * 60 * 1000;
+  /// resumes where it stopped and loses at most one chunk. A running chunk
+  /// cannot be interrupted, so cancelling or postponing also waits for it:
+  /// on a phone CPU 3 minutes of audio take a few minutes (more when the
+  /// phone throttles), 10 minutes could take over an hour.
+  static const chunkMs = 3 * 60 * 1000;
 
   File _wavFile(Episode e) => File('${lib.transcriptDir.path}/${e.baseId}.wav');
   File _partialFile(Episode e) =>
